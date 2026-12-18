@@ -1694,6 +1694,7 @@ async def _create_ticket_impl(
     target_project_id = ticket_in.project_id
     task = None
 
+    task_project = None
     if ticket_in.task_id:
         t_res = await db.execute(
             select(Task)
@@ -1705,7 +1706,13 @@ async def _create_ticket_impl(
             raise HTTPException(status_code=422, detail="Task not found")
         if task.organization_id != current_user.organization_id:
             raise HTTPException(status_code=422, detail="Task belongs to another organization")
-        
+        if task.project_id:
+            task_project = await get_accessible_project_or_404(
+                db,
+                task.project_id,
+                current_user,
+            )
+
         if ticket_in.project_id:
             if task.project_id != ticket_in.project_id:
                 raise HTTPException(status_code=422, detail="Task belongs to a different project than the ticket")
@@ -1719,10 +1726,14 @@ async def _create_ticket_impl(
         if not target_project_id:
             raise HTTPException(status_code=422, detail="project_id is required")
 
-    project = await get_accessible_project_or_404(
-        db,
-        target_project_id,
-        current_user,
+    project = (
+        task_project
+        if task_project is not None and task_project.id == target_project_id
+        else await get_accessible_project_or_404(
+            db,
+            target_project_id,
+            current_user,
+        )
     )
     await ensure_project_write_access(
         db,
@@ -1801,12 +1812,13 @@ async def _create_ticket_impl(
     )
 
     if ticket_in.deadline is not None:
-        if user_role not in ("owner", "admin"):
+        custom_deadline = _as_utc(ticket_in.deadline)
+        if custom_deadline is None or custom_deadline <= now:
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only owners and admins can set a manual SLA resolution target override",
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Custom completion period must be a valid future date and time.",
             )
-        resolved_deadline = ticket_in.deadline
+        resolved_deadline = custom_deadline
     else:
         res_minutes = get_resolution_target_minutes(
             normalized_severity,
@@ -3296,7 +3308,7 @@ async def _resolve_ticket_governance_context(
     pm = pm_res.scalars().first()
     pm_role = (pm.role or "").strip().lower() if pm else ""
 
-    is_restricted = (ticket.project.visibility or "organization").strip().lower() == "restricted"
+    is_restricted = is_restricted_project(ticket.project)
     is_restricted_denied = bool(is_restricted and not (is_project_lead or pm is not None))
 
     is_project_viewer = pm_role == "viewer" and not is_project_lead

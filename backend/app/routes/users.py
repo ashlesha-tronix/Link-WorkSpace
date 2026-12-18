@@ -135,14 +135,26 @@ async def build_user_profile_response(user: User, db: AsyncSession) -> UserRead:
     ]
     org_required = not auth_ctx.authorized
 
-    # 2. Operational Velocity (assigned or resolved by user in current quarter within authorized org)
-    if effective_org_id:
+    accessible_project_ids = (
+        await get_accessible_project_ids(
+            db,
+            user,
+            organization_id=effective_org_id,
+            allow_org_admin=False,
+        )
+        if effective_org_id
+        else []
+    )
+
+    # 2. Operational Velocity (assigned or resolved by user in current quarter within authorized org & accessible projects)
+    if effective_org_id and accessible_project_ids:
         tk_res = await db.execute(
             select(Ticket)
             .join(Project, Ticket.project_id == Project.id)
             .where(
                 Ticket.assignee_id == user.id,
-                Project.organization_id == effective_org_id
+                Project.organization_id == effective_org_id,
+                Ticket.project_id.in_(accessible_project_ids),
             )
         )
         user_tickets = tk_res.scalars().all()
@@ -215,25 +227,37 @@ async def build_user_profile_response(user: User, db: AsyncSession) -> UserRead:
     open_tickets = [t for t in user_tickets if (t.status or "").lower() not in ("resolved", "closed")]
     high_priority_tickets = [t for t in open_tickets if (t.severity or "").lower() in ("blocker", "critical")]
 
-    # Tasks & RCAs assigned to user within authorized organization
+    # Tasks & RCAs assigned to user within authorized organization and accessible projects
     if effective_org_id:
+        task_project_clause = (
+            or_(Task.project_id.is_(None), Task.project_id.in_(accessible_project_ids))
+            if accessible_project_ids
+            else Task.project_id.is_(None)
+        )
         task_res = await db.execute(
             select(Task).where(
                 Task.assignee_id == user.id,
-                Task.organization_id == effective_org_id
+                Task.organization_id == effective_org_id,
+                task_project_clause,
             )
         )
         user_tasks = task_res.scalars().all()
         open_tasks = [t for t in user_tasks if (t.status or "").lower() not in ("done", "cancelled")]
 
-        rca_res = await db.execute(
-            select(RCARecord).where(
-                RCARecord.author_id == user.id,
-                RCARecord.organization_id == effective_org_id
+        if accessible_project_ids:
+            rca_res = await db.execute(
+                select(RCARecord)
+                .join(Ticket, RCARecord.ticket_id == Ticket.id)
+                .where(
+                    RCARecord.author_id == user.id,
+                    RCARecord.organization_id == effective_org_id,
+                    Ticket.project_id.in_(accessible_project_ids),
+                )
             )
-        )
-        user_rcas = rca_res.scalars().all()
-        active_rcas = [r for r in user_rcas if (r.status or "").lower() in ("draft", "under_review")]
+            user_rcas = rca_res.scalars().all()
+            active_rcas = [r for r in user_rcas if (r.status or "").lower() in ("draft", "under_review")]
+        else:
+            active_rcas = []
     else:
         open_tasks = []
         active_rcas = []

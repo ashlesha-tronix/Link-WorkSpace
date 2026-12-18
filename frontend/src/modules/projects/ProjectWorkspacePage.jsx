@@ -37,8 +37,13 @@ export const ProjectWorkspacePage = () => {
       setProject(data);
     } catch (err) {
       console.error('Failed to load project workspace:', err);
-      if (!silent) {
-        setError(err.message || 'Project not found');
+      const status = err?.response?.status || err?.status;
+      if (!silent || status === 404 || status === 403) {
+        if (status === 404 || status === 403) {
+          projectRef.current = null;
+          setProject(null);
+        }
+        setError(err?.response?.data?.detail || err.message || 'Project not found');
       }
     } finally {
       if (!silent) setLoading(false);
@@ -84,6 +89,7 @@ export const ProjectWorkspacePage = () => {
     window.addEventListener('task-updated', handleLocalTaskEvent);
     window.addEventListener('task-deleted', handleLocalTaskEvent);
     window.addEventListener('ticket-created', scheduleProjectSync);
+    window.addEventListener('project-membership-updated', scheduleProjectSync);
 
     const ws = connectTasksWebSocket((payload) => {
       if (!payload?.event) return;
@@ -91,7 +97,18 @@ export const ProjectWorkspacePage = () => {
         if (!payload.task || !payload.task.project_id || matchesCurrentProject(payload.task)) {
           scheduleProjectSync();
         }
-      } else if (payload.event === 'task_status_changed' || payload.event === 'task_deleted') {
+      } else if (
+        payload.event === 'task_status_changed' ||
+        payload.event === 'task_deleted' ||
+        payload.event === 'project_updated' ||
+        payload.event === 'project_deleted' ||
+        payload.event === 'project_access_changed' ||
+        (payload.event === 'mandatory_ack_sync' && (
+          payload?.action === 'project_access_updated' ||
+          payload?.action === 'project_member_removed' ||
+          payload?.action === 'project_member_updated'
+        ))
+      ) {
         scheduleProjectSync();
       }
     });
@@ -101,6 +118,7 @@ export const ProjectWorkspacePage = () => {
       window.removeEventListener('task-updated', handleLocalTaskEvent);
       window.removeEventListener('task-deleted', handleLocalTaskEvent);
       window.removeEventListener('ticket-created', scheduleProjectSync);
+      window.removeEventListener('project-membership-updated', scheduleProjectSync);
       if (syncTimerRef.current) {
         clearTimeout(syncTimerRef.current);
         syncTimerRef.current = null;

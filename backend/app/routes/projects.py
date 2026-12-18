@@ -20,6 +20,7 @@ from backend.app.services.membership_auth import (
     resolve_user_membership_context,
 )
 from backend.app.services.project_auth import (
+    RESTRICTED_PROJECT_VISIBILITIES,
     accessible_project_filter,
     broadcast_project_ws,
     ensure_project_write_access,
@@ -29,6 +30,7 @@ from backend.app.services.project_auth import (
     is_effective_project_viewer,
     is_project_accessible,
     is_restricted_project,
+    normalize_project_visibility,
 )
 from backend.app.services.sla import (
     _parse_sla_config_dict,
@@ -220,7 +222,20 @@ async def list_projects(
         query = query.where(Project.lead_id == lead_id)
 
     if scope and scope.lower() != "all":
-        query = query.where(Project.visibility == scope.lower())
+        normalized_scope = normalize_project_visibility(scope)
+        if normalized_scope == "restricted":
+            query = query.where(
+                func.lower(func.trim(Project.visibility)).in_(RESTRICTED_PROJECT_VISIBILITIES)
+            )
+        elif normalized_scope == "organization":
+            query = query.where(
+                or_(
+                    Project.visibility.is_(None),
+                    func.lower(func.trim(Project.visibility)).notin_(RESTRICTED_PROJECT_VISIBILITIES),
+                )
+            )
+        else:
+            query = query.where(func.lower(func.trim(Project.visibility)) == normalized_scope)
 
     if sort == "name":
         query = query.order_by(Project.name.asc())
@@ -427,7 +442,7 @@ async def create_project(
         status=project_in.status or "active",
         icon=project_in.icon or "rocket_launch",
         color=project_in.color or "bg-btn-primary",
-        visibility=project_in.visibility or "organization",
+        visibility=normalize_project_visibility(project_in.visibility, strict=True),
         sla_tier=project_in.sla_tier or "Standard SaaS Tier 1",
         lead_id=lead_id,
         start_date=project_in.start_date,
@@ -451,8 +466,8 @@ async def create_project(
     db.add(owner_member)
 
     # Add other contributors if specified (deduplicated to respect uq_project_members_project_user)
+    seen_member_ids = {lead_id}
     if project_in.contributor_ids:
-        seen_member_ids = {lead_id}
         for user_id in project_in.contributor_ids:
             if user_id and user_id not in seen_member_ids:
                 seen_member_ids.add(user_id)
@@ -464,6 +479,26 @@ async def create_project(
                     created_at=now,
                 )
                 db.add(member)
+
+    # BUG-010: Automatically include the project creator as an active project member if not already allocated
+    if current_user.id not in seen_member_ids:
+        seen_member_ids.add(current_user.id)
+        creator_org_role = normalize_org_role(get_user_org_role_sync(current_user, org_id))
+        creator_proj_role = "admin" if creator_org_role in ("owner", "admin") else "developer"
+        creator_scope = (
+            "Admin / Governance Access"
+            if creator_proj_role == "admin"
+            else "Full Repository Write Access"
+        )
+        db.add(
+            ProjectMember(
+                project_id=new_project.id,
+                user_id=current_user.id,
+                role=creator_proj_role,
+                access_scope=creator_scope,
+                created_at=now,
+            )
+        )
 
     await db.commit()
 
@@ -1208,6 +1243,13 @@ async def update_project(
                     "organization_id": project.organization_id,
                 },
             )
+        if project.organization_id:
+            # Broadcast empty payload org-wide so users gaining/losing visibility refresh without leaking project metadata
+            await ws_manager.broadcast(
+                project.organization_id,
+                "project_access_changed",
+                {},
+            )
 
     res = await db.execute(query)
     updated_project = res.scalars().first()
@@ -1518,6 +1560,13 @@ async def add_project_member(
             if member_in.access_scope:
                 existing.access_scope = member_in.access_scope
             await db.commit()
+            if project.organization_id and target_user.id:
+                await ws_manager.broadcast_to_users(
+                    project.organization_id,
+                    {target_user.id},
+                    "project_access_changed",
+                    {"action": "project_member_updated", "project_id": project_id},
+                )
             return ProjectMemberRead.model_validate(existing)
 
         new_member = ProjectMember(
@@ -1548,6 +1597,13 @@ async def add_project_member(
             .options(selectinload(ProjectMember.user))
             .where(ProjectMember.id == new_member.id)
         )
+        if project.organization_id and target_user.id:
+            await ws_manager.broadcast_to_users(
+                project.organization_id,
+                {target_user.id},
+                "project_access_changed",
+                {"action": "project_member_added", "project_id": project_id},
+            )
         return ProjectMemberRead.model_validate(res.scalars().first())
 
     elif member_in.email:
@@ -1644,6 +1700,12 @@ async def update_project_member(
                 "organization_id": project.organization_id,
             },
         )
+        await ws_manager.broadcast_to_users(
+            project.organization_id,
+            {member.user_id},
+            "project_access_changed",
+            {"action": "project_member_updated", "project_id": project_id},
+        )
     return ProjectMemberRead.model_validate(member)
 
 
@@ -1696,6 +1758,12 @@ async def remove_project_member(
                 "project_id": project_id,
                 "organization_id": project.organization_id,
             },
+        )
+        await ws_manager.broadcast_to_users(
+            project.organization_id,
+            {removed_user_id},
+            "project_access_changed",
+            {"action": "project_member_removed", "project_id": project_id},
         )
 
     return {"success": True, "message": "Member removed from project", "id": member_id}

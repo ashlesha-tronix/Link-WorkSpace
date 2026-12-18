@@ -5,7 +5,7 @@ import { authService } from '../../../services/api';
 import { taskService } from '../../tasks/services/taskService';
 import { TASK_STATUS_LABEL } from '../../tasks/constants/taskEnums';
 import Modal from '../../design-system/components/Modal';
-import { getEffectiveOrgRole } from '../../roles-permissions/constants/roleDefinitions';
+import { isEffectiveProjectViewer } from '../../roles-permissions/constants/roleDefinitions';
 
 const SLA_POLICY_ID_BY_SEVERITY = {
   blocker: 'sla_p0',
@@ -55,7 +55,7 @@ const getTaskStatusBadgeClass = (status) => {
  * - Project-scoped Assignee selector disabled until a project is chosen
  * - Reporter is set automatically by the server to the authenticated user
  * - Resolution target computed from severity and SLA policy as read-only text;
- *   only owner and admin can set a manual deadline override
+ *   authorized non-viewer members can optionally set a custom completion period during creation
  */
 export const CreateTicketModal = ({
   isOpen,
@@ -101,8 +101,11 @@ export const CreateTicketModal = ({
   const isProjectLocked = isFromTask || Boolean(taskId);
   const isTaskLocked = isFromTask;
 
-  const userRole = getEffectiveOrgRole(currentUser);
-  const canOverrideSla = userRole === 'owner' || userRole === 'admin';
+  const selectedProject = useMemo(
+    () => projects.find((p) => p.id === projectId) || null,
+    [projects, projectId]
+  );
+  const canSetCustomDeadline = Boolean(currentUser) && !isEffectiveProjectViewer(currentUser, selectedProject);
 
   const fetchProjectMembers = useCallback(async (targetProjId) => {
     if (!targetProjId) {
@@ -375,6 +378,16 @@ export const CreateTicketModal = ({
       return;
     }
 
+    let parsedCustomDeadlineIso;
+    if (canSetCustomDeadline && deadlineOverride) {
+      const parsedDeadline = new Date(deadlineOverride);
+      if (Number.isNaN(parsedDeadline.getTime()) || parsedDeadline.getTime() <= Date.now()) {
+        setError('Custom completion period must be a valid future date and time.');
+        return;
+      }
+      parsedCustomDeadlineIso = parsedDeadline.toISOString();
+    }
+
     const effectiveTaskId = taskId || defaultTaskId || undefined;
     const payload = {
       title: title.trim(),
@@ -383,9 +396,7 @@ export const CreateTicketModal = ({
       project_id: projectId,
       task_id: effectiveTaskId,
       assignee_id: assigneeId || undefined,
-      ...(canOverrideSla && deadlineOverride
-        ? { deadline: new Date(deadlineOverride).toISOString() }
-        : {}),
+      ...(parsedCustomDeadlineIso ? { deadline: parsedCustomDeadlineIso } : {}),
     };
     const payloadSig = JSON.stringify(payload);
     if (!idempotencyEntryRef.current.key || idempotencyEntryRef.current.signature !== payloadSig) {
@@ -805,10 +816,10 @@ export const CreateTicketModal = ({
             </div>
           </div>
 
-          {canOverrideSla && (
+          {canSetCustomDeadline && (
             <div>
               <label htmlFor="create-ticket-deadline-override" className="font-label-sm text-label-sm text-text-muted uppercase tracking-wider block mb-1">
-                Manual SLA Override (Optional — Owner / Admin)
+                Custom Completion Period (Optional)
               </label>
               <input
                 id="create-ticket-deadline-override"

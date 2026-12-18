@@ -325,7 +325,7 @@ async def _get_authorized_org_users(project: Project, db: AsyncSession) -> List[
         )
     )
     org_users = list(res.scalars().all())
-    if (project.visibility or "organization").lower() != "restricted":
+    if not is_restricted_project(project):
         return org_users
 
     authorized_ids = await get_restricted_project_authorized_user_ids(db, project)

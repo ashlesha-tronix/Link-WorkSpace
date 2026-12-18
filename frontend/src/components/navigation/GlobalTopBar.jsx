@@ -161,7 +161,7 @@ export const GlobalTopBar = ({
           type="button"
         >
           <span className="material-symbols-outlined text-[18px]">add</span>
-          <span>New Ticket</span>
+          <span>Create Action</span>
         </button>
 
         {/* Notifications & Help Utilities */}

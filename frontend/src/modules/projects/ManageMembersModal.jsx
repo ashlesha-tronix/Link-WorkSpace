@@ -172,6 +172,7 @@ export const ManageMembersModal = ({ project, isOpen, onClose, onMembersUpdated 
       }
 
       setInviteEmail('');
+      window.dispatchEvent(new CustomEvent('project-membership-updated', { detail: { projectId: project.id } }));
       if (onMembersUpdated) onMembersUpdated();
     } catch (err) {
       console.error('Invite error:', err);
@@ -189,6 +190,7 @@ export const ManageMembersModal = ({ project, isOpen, onClose, onMembersUpdated 
         access_scope: getRoleAccessScope(newRole),
       });
       setMembers((prev) => prev.map((m) => (m.id === memberId ? updated : m)));
+      window.dispatchEvent(new CustomEvent('project-membership-updated', { detail: { projectId: project.id } }));
       if (onMembersUpdated) onMembersUpdated();
     } catch (err) {
       console.error('Role update error:', err);
@@ -201,6 +203,7 @@ export const ManageMembersModal = ({ project, isOpen, onClose, onMembersUpdated 
       await projectsService.removeProjectMember(project.id, memberToRemove.id);
       setMembers((prev) => prev.filter((m) => m.id !== memberToRemove.id));
       setMemberToRemove(null);
+      window.dispatchEvent(new CustomEvent('project-membership-updated', { detail: { projectId: project.id } }));
       if (onMembersUpdated) onMembersUpdated();
     } catch (err) {
       console.error('Failed to remove member:', err);

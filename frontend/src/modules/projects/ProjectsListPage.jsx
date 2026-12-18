@@ -139,16 +139,27 @@ export const ProjectsListPage = () => {
       fetchProjects();
     };
     window.addEventListener('project-created', handleProjectCreatedEvent);
+    window.addEventListener('project-membership-updated', scheduleSilentRefresh);
     window.addEventListener('task-created', scheduleSilentRefresh);
     window.addEventListener('task-updated', scheduleSilentRefresh);
     window.addEventListener('task-deleted', scheduleSilentRefresh);
 
     const ws = connectTasksWebSocket((payload) => {
+      const ev = payload?.event;
       if (
-        payload?.event === 'task_created' ||
-        payload?.event === 'task_updated' ||
-        payload?.event === 'task_status_changed' ||
-        payload?.event === 'task_deleted'
+        ev === 'task_created' ||
+        ev === 'task_updated' ||
+        ev === 'task_status_changed' ||
+        ev === 'task_deleted' ||
+        ev === 'project_created' ||
+        ev === 'project_updated' ||
+        ev === 'project_deleted' ||
+        ev === 'project_access_changed' ||
+        (ev === 'mandatory_ack_sync' && (
+          payload?.action === 'project_access_updated' ||
+          payload?.action === 'project_member_removed' ||
+          payload?.action === 'project_member_updated'
+        ))
       ) {
         scheduleSilentRefresh();
       }
@@ -156,6 +167,7 @@ export const ProjectsListPage = () => {
 
     return () => {
       window.removeEventListener('project-created', handleProjectCreatedEvent);
+      window.removeEventListener('project-membership-updated', scheduleSilentRefresh);
       window.removeEventListener('task-created', scheduleSilentRefresh);
       window.removeEventListener('task-updated', scheduleSilentRefresh);
       window.removeEventListener('task-deleted', scheduleSilentRefresh);

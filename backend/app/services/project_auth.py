@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Dict, Iterable, List, Optional, Set
 
 from fastapi import HTTPException, status
-from sqlalchemy import exists, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -49,10 +49,30 @@ LEADERSHIP_PROJECT_ROLES: Set[str] = {
 }
 
 
+RESTRICTED_PROJECT_VISIBILITIES = ("restricted", "private")
+ORGANIZATION_PROJECT_VISIBILITIES = ("organization", "org", "public")
+
+
+def normalize_project_visibility(value: Optional[str], *, strict: bool = False) -> str:
+    """Normalize project visibility values to canonical 'organization' or 'restricted'."""
+    if value is None:
+        return "organization"
+    cleaned = str(value).strip().lower()
+    if not cleaned:
+        return "organization"
+    if cleaned in RESTRICTED_PROJECT_VISIBILITIES:
+        return "restricted"
+    if cleaned in ORGANIZATION_PROJECT_VISIBILITIES:
+        return "organization"
+    if strict:
+        raise ValueError("Visibility must be 'organization' or 'restricted'")
+    return cleaned
+
+
 def is_restricted_project(project: Optional[Project]) -> bool:
     if not project:
         return False
-    return (getattr(project, "visibility", None) or "organization").strip().lower() == "restricted"
+    return (getattr(project, "visibility", None) or "organization").strip().lower() in RESTRICTED_PROJECT_VISIBILITIES
 
 
 def has_org_wide_project_access(
@@ -90,9 +110,10 @@ def accessible_project_filter(
         clauses = [Project.organization_id.in_(auth_orgs)]
 
     if not has_org_wide_project_access(current_user, org_id):
+        normalized_visibility = func.lower(func.trim(Project.visibility))
         clauses.append(
             or_(
-                Project.visibility != "restricted",
+                normalized_visibility.notin_(RESTRICTED_PROJECT_VISIBILITIES),
                 Project.visibility.is_(None),
                 Project.lead_id == current_user.id,
                 exists(
@@ -204,9 +225,10 @@ async def get_project_member_role(
     """Return user's persisted lowercase role within `project`, cached per-request on `db.info`."""
     if not project or not user:
         return None
-    cache = db.info.setdefault("_project_member_role_cache", {}) if hasattr(db, "info") else None
+    info_dict = getattr(db, "info", None)
+    cache = info_dict.setdefault("_project_member_role_cache", {}) if isinstance(info_dict, dict) else None
     cache_key = (project.id, user.id)
-    if cache is not None and cache_key in cache:
+    if isinstance(cache, dict) and cache_key in cache:
         return cache[cache_key]
 
     res = await db.execute(
@@ -217,7 +239,7 @@ async def get_project_member_role(
     )
     raw = res.scalars().first()
     role_val = raw.strip().lower() or None if isinstance(raw, str) else None
-    if cache is not None:
+    if isinstance(cache, dict):
         cache[cache_key] = role_val
     return role_val
 

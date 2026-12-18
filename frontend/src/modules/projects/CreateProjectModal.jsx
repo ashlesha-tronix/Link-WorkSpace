@@ -699,7 +699,7 @@ export const CreateProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
                     </span>
                   </div>
                   <span className="font-body-sm text-body-sm text-text-secondary mt-0.5">
-                    Only explicitly assigned contributors, reviewers, and organization managers have access.
+                    Only the organization owner, project lead, and explicitly assigned project members have access.
                   </span>
                 </div>
               </label>

@@ -287,6 +287,7 @@ export const EditProjectModal = ({ project, isOpen, onClose, onProjectUpdated })
       }
 
       setShowSuccessToast(true);
+      window.dispatchEvent(new CustomEvent('project-membership-updated', { detail: { projectId: project.id } }));
       if (onProjectUpdated) {
         onProjectUpdated(updated);
       }
@@ -308,6 +309,7 @@ export const EditProjectModal = ({ project, isOpen, onClose, onProjectUpdated })
     try {
       await projectsService.removeProjectMember(project.id, memberId);
       setMembers(members.filter((m) => m.id !== memberId));
+      window.dispatchEvent(new CustomEvent('project-membership-updated', { detail: { projectId: project.id } }));
     } catch (err) {
       console.error('Failed to remove member:', err);
     }

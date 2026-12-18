@@ -144,7 +144,8 @@ export function isProjectAccessibleToUser(currentUser, project) {
   if (!project) return true;
   const orgRole = getEffectiveOrgRole(currentUser, project.organization_id || project.organization?.id);
   if (orgRole === 'owner') return true;
-  const isRestricted = String(project.visibility || 'organization').trim().toLowerCase() === 'restricted';
+  const normalizedVisibility = String(project.visibility || 'organization').trim().toLowerCase();
+  const isRestricted = normalizedVisibility === 'restricted' || normalizedVisibility === 'private';
   if (!isRestricted) return true;
   const userId = currentUser.id || currentUser.sub;
   if (!userId) return false;

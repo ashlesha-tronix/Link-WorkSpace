@@ -431,12 +431,24 @@ export const DashboardOverviewPage = () => {
         } else if (
           evName === 'project_created' ||
           evName === 'project_updated' ||
-          evName === 'project_deleted'
+          evName === 'project_deleted' ||
+          evName === 'project_access_changed' ||
+          (evName === 'mandatory_ack_sync' && (
+            payload?.action === 'project_access_updated' ||
+            payload?.action === 'project_member_removed' ||
+            payload?.action === 'project_member_updated'
+          ))
         ) {
           dashboardService
             .getFilters()
             .then((f) => {
-              if (f) setFilterOptions(f);
+              if (!f) return;
+              setFilterOptions(f);
+              setSelectedProject((prev) => {
+                if (!prev || prev === 'all') return prev;
+                const stillExists = Array.isArray(f.projects) && f.projects.some((p) => p.id === prev);
+                return stillExists ? prev : 'all';
+              });
             })
             .catch(() => {});
           scheduleDashboardRefresh();
@@ -465,7 +477,13 @@ export const DashboardOverviewPage = () => {
       dashboardService
         .getFilters()
         .then((f) => {
-          if (f) setFilterOptions(f);
+          if (!f) return;
+          setFilterOptions(f);
+          setSelectedProject((prev) => {
+            if (!prev || prev === 'all') return prev;
+            const stillExists = Array.isArray(f.projects) && f.projects.some((p) => p.id === prev);
+            return stillExists ? prev : 'all';
+          });
         })
         .catch(() => {});
       scheduleDashboardRefresh();
@@ -483,6 +501,7 @@ export const DashboardOverviewPage = () => {
     window.addEventListener('ticket-updated', handleLocalSync);
     window.addEventListener('ticket-deleted', handleLocalSync);
     window.addEventListener('project-created', handleProjectCreatedSync);
+    window.addEventListener('project-membership-updated', handleProjectCreatedSync);
     document.addEventListener('visibilitychange', handleVisibilitySync);
 
     return () => {
@@ -496,6 +515,7 @@ export const DashboardOverviewPage = () => {
       window.removeEventListener('ticket-updated', handleLocalSync);
       window.removeEventListener('ticket-deleted', handleLocalSync);
       window.removeEventListener('project-created', handleProjectCreatedSync);
+      window.removeEventListener('project-membership-updated', handleProjectCreatedSync);
       document.removeEventListener('visibilitychange', handleVisibilitySync);
       if (syncRefreshTimerRef.current) {
         clearTimeout(syncRefreshTimerRef.current);

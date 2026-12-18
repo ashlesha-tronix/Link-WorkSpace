@@ -257,6 +257,9 @@ const { createRoot } = await import('react-dom/client');
 const { apiClient, authService } = await import('../../../services/api.js');
 const { TicketHandoffTimeline } = await import('./TicketHandoffTimeline.jsx');
 const { CreateTicketModal } = await import('./CreateTicketModal.jsx');
+const { MemoryRouter } = await import('react-router-dom');
+const { AuthContext } = await import('../../../context/AuthContext.jsx');
+const { GlobalTopBar } = await import('../../../components/navigation/GlobalTopBar.jsx');
 
 const flushMicrotasks = async (ms = 20) => {
   await React.act(async () => {
@@ -444,6 +447,167 @@ test('BUG-005 CreateTicketModal prevents concurrent double-submits and reuses X-
       root.unmount();
     });
     apiClient.defaults.adapter = originalAdapter;
+    fakeBody.children.length = 0;
+  }
+});
+
+test('BUG-007 CreateTicketModal enables custom completion period for authorized members and hides it for viewers', async () => {
+  const originalAdapter = apiClient.defaults.adapter;
+  globalThis.document.cookie = 'lw_csrf_token=test_csrf_token';
+
+  const submittedPayloads = [];
+  apiClient.defaults.adapter = async (config) => {
+    const url = config.url || '';
+    const method = (config.method || 'get').toLowerCase();
+    if (url === '/projects') {
+      return {
+        status: 200,
+        data: [{ id: 'proj_1', name: 'Core Platform', key: 'CORE', organization_id: 'org_1' }],
+        headers: {},
+        config,
+      };
+    }
+    if (url.includes('/projects/proj_1/members')) {
+      return { status: 200, data: [], headers: {}, config };
+    }
+    if (url.includes('/tasks')) {
+      return { status: 200, data: { items: [] }, headers: {}, config };
+    }
+    if (url === '/settings/sla') {
+      return { status: 200, data: {}, headers: {}, config };
+    }
+    if (url === '/sla/policies') {
+      return { status: 200, data: [], headers: {}, config };
+    }
+    if (method === 'post' && url === '/tickets') {
+      submittedPayloads.push(typeof config.data === 'string' ? JSON.parse(config.data) : config.data);
+      return { status: 201, data: { id: 'tkt_custom_1', ticket_number: 'TKT-901' }, headers: {}, config };
+    }
+    return { status: 200, data: {}, headers: {}, config };
+  };
+
+  const container = createFakeElement('div');
+  fakeBody.appendChild(container);
+  const root = createRoot(container);
+
+  try {
+    // 1. Authorized regular member sees and submits custom completion period
+    authService.setCurrentUserCache({ id: 'u_mem', role: 'member', organization_id: 'org_1' });
+    await React.act(async () => {
+      root.render(
+        React.createElement(CreateTicketModal, {
+          isOpen: true,
+          defaultProjectId: 'proj_1',
+          onTicketCreated: () => {},
+          onClose: () => {},
+        })
+      );
+    });
+    await flushMicrotasks();
+
+    const deadlineInput = findDomNode(fakeBody, (n) => getReactProps(n)?.id === 'create-ticket-deadline-override');
+    assert.ok(deadlineInput, 'Expected custom completion period input for authorized member');
+
+    const titleInput = findDomNode(fakeBody, (n) => getReactProps(n)?.id === 'create-ticket-title');
+    const severitySelect = findDomNode(fakeBody, (n) => getReactProps(n)?.id === 'create-ticket-severity');
+    const futureLocal = new Date(Date.now() + 72 * 3600 * 1000).toISOString().slice(0, 16);
+
+    await React.act(async () => {
+      getReactProps(titleInput).onChange({ target: { value: 'Member custom deadline ticket' } });
+      getReactProps(severitySelect).onChange({ target: { value: 'major' } });
+      getReactProps(deadlineInput).onChange({ target: { value: futureLocal } });
+    });
+
+    const submitBtn = findDomNode(fakeBody, (n) => collectText(n).includes('Create Ticket') && n.tagName === 'BUTTON');
+    await React.act(async () => {
+      getReactProps(submitBtn).onClick();
+    });
+    await flushMicrotasks();
+
+    assert.equal(submittedPayloads.length, 1);
+    assert.ok(submittedPayloads[0].deadline, 'Expected custom deadline in POST /tickets payload');
+
+    // 2. Read-only viewer must not see custom completion period control
+    authService.setCurrentUserCache({ id: 'u_view', role: 'viewer', organization_id: 'org_1' });
+    await React.act(async () => {
+      root.render(
+        React.createElement(CreateTicketModal, {
+          isOpen: false,
+          defaultProjectId: 'proj_1',
+          onTicketCreated: () => {},
+          onClose: () => {},
+        })
+      );
+    });
+    await React.act(async () => {
+      root.render(
+        React.createElement(CreateTicketModal, {
+          isOpen: true,
+          defaultProjectId: 'proj_1',
+          onTicketCreated: () => {},
+          onClose: () => {},
+        })
+      );
+    });
+    await flushMicrotasks();
+
+    const viewerDeadlineInput = findDomNode(fakeBody, (n) => getReactProps(n)?.id === 'create-ticket-deadline-override');
+    assert.equal(viewerDeadlineInput, null, 'Viewer must not render custom completion period input');
+  } finally {
+    await React.act(async () => {
+      root.unmount();
+    });
+    apiClient.defaults.adapter = originalAdapter;
+    fakeBody.children.length = 0;
+  }
+});
+
+test('BUG-008 GlobalTopBar displays Create Action label on quick-create menu button', async () => {
+  authService.setCurrentUserCache({ id: 'u_mem', full_name: 'Member User', role: 'member', organization_id: 'org_1' });
+  const container = createFakeElement('div');
+  fakeBody.appendChild(container);
+  const root = createRoot(container);
+  let toggled = 0;
+
+  try {
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          AuthContext.Provider,
+          {
+            value: {
+              user: { id: 'u_mem', full_name: 'Member User', role: 'member', organization_id: 'org_1' },
+              logout: async () => {},
+            },
+          },
+          React.createElement(
+            MemoryRouter,
+            null,
+            React.createElement(GlobalTopBar, {
+              onTogglePlusMenu: () => {
+                toggled += 1;
+              },
+              isPlusMenuOpen: false,
+            })
+          )
+        )
+      );
+    });
+    await flushMicrotasks();
+
+    const actionBtn = findDomNode(container, (n) => getReactProps(n)?.id === 'create-action-btn');
+    assert.ok(actionBtn, 'Expected GlobalTopBar create-action-btn');
+    assert.equal(collectText(actionBtn).includes('Create Action'), true);
+    assert.equal(collectText(actionBtn).includes('New Ticket'), false);
+
+    await React.act(async () => {
+      getReactProps(actionBtn).onClick();
+    });
+    assert.equal(toggled, 1);
+  } finally {
+    await React.act(async () => {
+      root.unmount();
+    });
     fakeBody.children.length = 0;
   }
 });

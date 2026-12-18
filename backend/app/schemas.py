@@ -554,6 +554,12 @@ class ProjectCreate(BaseSchema):
     icon: Optional[str] = "rocket_launch"
     color: Optional[str] = "bg-btn-primary"
     visibility: Optional[str] = "organization"
+
+    @field_validator("visibility")
+    @classmethod
+    def validate_visibility(cls, v: Optional[str]) -> str:
+        from backend.app.services.project_auth import normalize_project_visibility
+        return normalize_project_visibility(v, strict=True)
     sla_tier: Optional[str] = None
     lead_id: Optional[str] = None
     start_date: Optional[datetime] = None
@@ -568,6 +574,14 @@ class ProjectUpdate(BaseSchema):
     icon: Optional[str] = None
     color: Optional[str] = None
     visibility: Optional[str] = None
+
+    @field_validator("visibility")
+    @classmethod
+    def validate_visibility(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        from backend.app.services.project_auth import normalize_project_visibility
+        return normalize_project_visibility(v, strict=True)
     sla_tier: Optional[str] = None
     lead_id: Optional[str] = None
     start_date: Optional[datetime] = None
