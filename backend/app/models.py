@@ -307,11 +307,61 @@ class TicketComment(Base):
 
     ticket: Mapped["Ticket"] = relationship(back_populates="comments")
     author: Mapped["User"] = relationship("User")
-    attachments: Mapped[list["TicketAttachment"]] = relationship("TicketAttachment", back_populates="comment", lazy="selectin")
+    attachments: Mapped[list["TicketAttachment"]] = relationship(
+        "TicketAttachment",
+        back_populates="comment",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        overlaps="attachments,ticket",
+    )
 
     __table_args__ = (
         Index("ix_ticket_comments_ticket_created", "ticket_id", "created_at"),
     )
+
+
+ATTACHMENT_SCOPE_TICKET_DIRECT = "ticket_direct"
+ATTACHMENT_SCOPE_PENDING_COMMENT = "pending_comment"
+ATTACHMENT_SCOPE_TICKET_COMMENT_PUBLIC = "ticket_comment_public"
+ATTACHMENT_SCOPE_TICKET_COMMENT_INTERNAL = "ticket_comment_internal"
+ATTACHMENT_SCOPE_PENDING_DISCUSSION = "pending_discussion"
+ATTACHMENT_SCOPE_DISCUSSION_POST = "discussion_post"
+ATTACHMENT_SCOPE_DISCUSSION_REPLY = "discussion_reply"
+ATTACHMENT_SCOPE_LEGACY_UNVERIFIED = "legacy_unverified"
+
+VALID_TICKET_EXPOSED_ATTACHMENT_SCOPES = (
+    ATTACHMENT_SCOPE_TICKET_DIRECT,
+    ATTACHMENT_SCOPE_TICKET_COMMENT_PUBLIC,
+    ATTACHMENT_SCOPE_TICKET_COMMENT_INTERNAL,
+)
+VALID_DISCUSSION_EXPOSED_ATTACHMENT_SCOPES = (
+    ATTACHMENT_SCOPE_DISCUSSION_POST,
+    ATTACHMENT_SCOPE_DISCUSSION_REPLY,
+)
+
+
+def _infer_orm_attachment_scope(context) -> str:
+    """Fallback provenance inference for direct ORM construction in internal helpers/tests."""
+    params = context.get_current_parameters() if context is not None else {}
+    ticket_id = params.get("ticket_id")
+    comment_id = params.get("comment_id")
+    discussion_id = params.get("discussion_id")
+    discussion_comment_id = params.get("discussion_comment_id")
+    if discussion_id is not None and ticket_id is None:
+        return (
+            ATTACHMENT_SCOPE_DISCUSSION_REPLY
+            if discussion_comment_id is not None
+            else ATTACHMENT_SCOPE_DISCUSSION_POST
+        )
+    if ticket_id is not None and discussion_id is None:
+        return (
+            ATTACHMENT_SCOPE_TICKET_COMMENT_PUBLIC
+            if comment_id is not None
+            else ATTACHMENT_SCOPE_TICKET_DIRECT
+        )
+    if ticket_id is None and discussion_id is None:
+        return ATTACHMENT_SCOPE_PENDING_DISCUSSION
+    return ATTACHMENT_SCOPE_LEGACY_UNVERIFIED
 
 
 class TicketAttachment(Base):
@@ -319,10 +369,16 @@ class TicketAttachment(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
     ticket_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("tickets.id"), nullable=True)
-    comment_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("ticket_comments.id", ondelete="SET NULL"), nullable=True)
+    comment_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("ticket_comments.id", ondelete="CASCADE"), nullable=True)
     discussion_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("discussions.id", ondelete="CASCADE"), nullable=True)
-    discussion_comment_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("discussion_comments.id", ondelete="SET NULL"), nullable=True)
+    discussion_comment_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("discussion_comments.id", ondelete="CASCADE"), nullable=True)
     uploader_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False)
+    attachment_scope: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        default=_infer_orm_attachment_scope,
+        server_default=text("'legacy_unverified'"),
+    )
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     original_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     stored_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
@@ -335,6 +391,7 @@ class TicketAttachment(Base):
     __table_args__ = (
         Index("ix_ticket_attachments_ticket_id_created_at", "ticket_id", "created_at"),
         Index("ix_ticket_attachments_discussion_id_created_at", "discussion_id", "created_at"),
+        Index("ix_ticket_attachments_scope", "attachment_scope"),
     )
 
     ticket: Mapped[Optional["Ticket"]] = relationship(back_populates="attachments")
@@ -447,7 +504,7 @@ class Discussion(Base):
     project: Mapped["Project"] = relationship("Project")
     author: Mapped["User"] = relationship("User")
     comments: Mapped[list["DiscussionComment"]] = relationship(back_populates="discussion", cascade="all, delete-orphan")
-    attachments: Mapped[list["TicketAttachment"]] = relationship("TicketAttachment", primaryjoin="and_(Discussion.id==TicketAttachment.discussion_id, TicketAttachment.discussion_comment_id.is_(None))", cascade="all, delete-orphan", overlaps="discussion")
+    attachments: Mapped[list["TicketAttachment"]] = relationship("TicketAttachment", primaryjoin="and_(Discussion.id==TicketAttachment.discussion_id, TicketAttachment.discussion_comment_id.is_(None), TicketAttachment.attachment_scope=='discussion_post')", cascade="all, delete-orphan", overlaps="discussion")
 
 
 class DiscussionComment(Base):

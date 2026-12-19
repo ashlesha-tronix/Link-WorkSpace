@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { filesService } from '../../../services/filesService';
-import { authService, DEFAULT_USER, resolveApiUrl, getApiErrorMessage } from '../../../services/api';
+import { authService, resolveApiUrl, getApiErrorMessage } from '../../../services/api';
 import { canDeleteProjectFile } from '../../roles-permissions/constants/roleDefinitions';
 import ConfirmationDialog from '../../design-system/components/ConfirmationDialog';
 import {
@@ -12,7 +13,10 @@ import {
 export const FilePreviewDrawer = ({ file, project = null, isOpen, onClose, onFileDeleted }) => {
   const currentUser = authService.getCurrentUserSync();
   const resolvedProject = project || file?.project || null;
-  const canDelete = canDeleteProjectFile(currentUser, file, resolvedProject);
+  const isLibraryItem = Boolean(file?.uid || file?.source_kind);
+  const canDelete = isLibraryItem
+    ? Boolean(file?.can_delete)
+    : canDeleteProjectFile(currentUser, file, resolvedProject);
 
   const [isDeleting, setIsDeleting] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -29,13 +33,14 @@ export const FilePreviewDrawer = ({ file, project = null, isOpen, onClose, onFil
 
   const previewKind = getSafePreviewKind(file);
   const isExternal = isExternalLinkFile(file);
+  const activeKey = file?.uid || file?.id;
 
   useEffect(() => {
     setZoomLevel(100);
     setRotation(0);
     setDeleteError(null);
     setConfirmDeleteOpen(false);
-  }, [file?.id]);
+  }, [activeKey]);
 
   useEffect(() => {
     let active = true;
@@ -54,10 +59,14 @@ export const FilePreviewDrawer = ({ file, project = null, isOpen, onClose, onFil
       try {
         setPreviewLoading(true);
         if (previewKind === 'text') {
-          const text = await filesService.fetchPreviewText(file.id);
+          const text = isLibraryItem
+            ? await filesService.fetchLibraryPreviewText(file.uid)
+            : await filesService.fetchPreviewText(file.id);
           if (active) setPreviewText(typeof text === 'string' ? text : String(text ?? ''));
         } else {
-          const blob = await filesService.fetchPreviewBlob(file.id);
+          const blob = isLibraryItem
+            ? await filesService.fetchLibraryPreviewBlob(file.uid)
+            : await filesService.fetchPreviewBlob(file.id);
           createdObjectUrl = window.URL.createObjectURL(blob);
           if (active) setPreviewBlobUrl(createdObjectUrl);
         }
@@ -78,7 +87,7 @@ export const FilePreviewDrawer = ({ file, project = null, isOpen, onClose, onFil
         window.URL.revokeObjectURL(createdObjectUrl);
       }
     };
-  }, [isOpen, file?.id, previewKind]);
+  }, [isOpen, activeKey, previewKind, isLibraryItem]);
 
   if (!isOpen || !file) return null;
 
@@ -86,15 +95,27 @@ export const FilePreviewDrawer = ({ file, project = null, isOpen, onClose, onFil
     try {
       setIsDeleting(true);
       setDeleteError(null);
-      await filesService.deleteFile(file.id);
+      if (isLibraryItem) {
+        await filesService.deleteLibraryFile(file.uid);
+      } else {
+        await filesService.deleteFile(file.id);
+      }
       setConfirmDeleteOpen(false);
-      onFileDeleted?.(file.id);
+      onFileDeleted?.(activeKey);
       onClose();
     } catch (err) {
       setDeleteError(getApiErrorMessage(err, 'Failed to delete file'));
       setConfirmDeleteOpen(false);
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  const handleDownload = () => {
+    if (isLibraryItem) {
+      filesService.downloadLibraryFile(file.uid, file.name);
+    } else {
+      filesService.downloadFile(file.id, file.name);
     }
   };
 
@@ -111,10 +132,28 @@ export const FilePreviewDrawer = ({ file, project = null, isOpen, onClose, onFil
   };
 
   const iconMeta = getFileIcon(file.file_type, file.name);
-  const uploader = file.uploader || DEFAULT_USER;
+  const uploader = file.uploader || { full_name: 'Team Member', email: '' };
+  const uploaderDisplayName = uploader.display_name || uploader.full_name || 'Team Member';
+  const uploaderInitials = uploaderDisplayName.slice(0, 2).toUpperCase();
   const projectLabel = resolvedProject?.name
     ? `${resolvedProject.name}${resolvedProject.key ? ` (${resolvedProject.key})` : ''}`
-    : file.project_id;
+    : file.project_id || 'Workspace Task';
+  const resourcePath =
+    file.resource_path ||
+    (resolvedProject?.id ? `/workspace/projects/${resolvedProject.id}/files` : '/workspace/files');
+  const sourceLabel = file.source_label || (isExternal ? 'External Link' : 'Project File');
+
+  const handleCopyLink = () => {
+    let target = window.location.href;
+    if (isExternal && file.file_url) {
+      target = file.file_url;
+    } else if (typeof window !== 'undefined' && resourcePath) {
+      target = `${window.location.origin}${resourcePath}`;
+    }
+    navigator.clipboard?.writeText(target);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
 
   return (
     <>
@@ -249,20 +288,53 @@ export const FilePreviewDrawer = ({ file, project = null, isOpen, onClose, onFil
             <div className="bg-canvas-main rounded-xl p-4 border border-border-subtle space-y-3 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-text-muted">Source</span>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                    isExternal
-                      ? 'bg-primary-fixed text-primary'
-                      : 'bg-status-resolved/15 text-status-resolved'
-                  }`}
-                >
-                  {isExternal ? 'External Link' : 'Uploaded File'}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  {file.is_internal && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-800">
+                      Internal
+                    </span>
+                  )}
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                      isExternal
+                        ? 'bg-primary-fixed text-primary'
+                        : 'bg-status-resolved/15 text-status-resolved'
+                    }`}
+                  >
+                    {sourceLabel}
+                  </span>
+                </div>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-text-muted">Project</span>
-                <span className="font-semibold text-text-primary truncate">{projectLabel}</span>
+                {resolvedProject?.id ? (
+                  <Link
+                    to={`/workspace/projects/${resolvedProject.id}/files`}
+                    onClick={onClose}
+                    className="font-semibold text-primary hover:underline truncate"
+                  >
+                    {projectLabel}
+                  </Link>
+                ) : (
+                  <span className="font-semibold text-text-primary truncate">{projectLabel}</span>
+                )}
               </div>
+              {file.resource_type && file.resource_type !== 'project' && file.resource_id && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-text-muted">Original Resource</span>
+                  <Link
+                    to={resourcePath}
+                    onClick={onClose}
+                    className="font-semibold text-primary hover:underline truncate flex items-center gap-1 max-w-[240px]"
+                  >
+                    <span className="truncate">
+                      {file.resource_ref ? `${file.resource_ref}` : ''}
+                      {file.resource_title ? `${file.resource_ref ? ' · ' : ''}${file.resource_title}` : 'Open Resource'}
+                    </span>
+                    <span className="material-symbols-outlined text-[13px] shrink-0">open_in_new</span>
+                  </Link>
+                </div>
+              )}
               <div className="flex items-center justify-between">
                 <span className="text-text-muted">File Type</span>
                 <span className="font-semibold text-text-primary uppercase">{file.file_type || 'Document'}</span>
@@ -293,14 +365,22 @@ export const FilePreviewDrawer = ({ file, project = null, isOpen, onClose, onFil
             </span>
 
             <div className="flex items-center gap-3 p-3 bg-canvas-main rounded-xl border border-border-subtle">
-              <img
-                src={resolveApiUrl(uploader.avatar_url || DEFAULT_USER.avatar_url)}
-                alt={uploader.full_name}
-                className="w-10 h-10 rounded-full object-cover"
-              />
+              {uploader.avatar_url ? (
+                <img
+                  src={resolveApiUrl(uploader.avatar_url)}
+                  alt={uploaderDisplayName}
+                  className="w-10 h-10 rounded-full object-cover"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-full bg-primary-fixed text-primary font-bold text-xs flex items-center justify-center shrink-0">
+                  {uploaderInitials}
+                </div>
+              )}
               <div className="flex flex-col truncate">
-                <span className="font-label-md text-text-primary font-bold truncate">{uploader.full_name}</span>
-                <span className="font-body-sm text-text-muted truncate">{uploader.email}</span>
+                <span className="font-label-md text-text-primary font-bold truncate">{uploaderDisplayName}</span>
+                {uploader.email && (
+                  <span className="font-body-sm text-text-muted truncate">{uploader.email}</span>
+                )}
               </div>
             </div>
           </div>
@@ -328,18 +408,20 @@ export const FilePreviewDrawer = ({ file, project = null, isOpen, onClose, onFil
               <span>Delete</span>
             </button>
           ) : (
-            <span className="text-xs text-text-muted">Read-only file access</span>
+            <Link
+              to={resourcePath}
+              onClick={onClose}
+              className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
+            >
+              <span className="material-symbols-outlined text-[15px]">open_in_new</span>
+              <span>Open Origin</span>
+            </Link>
           )}
 
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                const target = isExternal ? file.file_url : window.location.href;
-                navigator.clipboard?.writeText(target);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 2000);
-              }}
+              onClick={handleCopyLink}
               className="px-3 py-2 bg-surface-card hover:bg-canvas-lavender text-text-primary border border-border-subtle rounded-lg font-label-md text-label-md flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
             >
               <span className="material-symbols-outlined text-[16px]">{copied ? 'check' : 'link'}</span>
@@ -358,7 +440,7 @@ export const FilePreviewDrawer = ({ file, project = null, isOpen, onClose, onFil
             ) : (
               <button
                 type="button"
-                onClick={() => filesService.downloadFile(file.id, file.name)}
+                onClick={handleDownload}
                 className="px-4 py-2 bg-btn-primary hover:bg-primary-hover text-on-primary rounded-lg font-label-md text-label-md flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
               >
                 <span className="material-symbols-outlined text-[16px]">download</span>
@@ -373,7 +455,7 @@ export const FilePreviewDrawer = ({ file, project = null, isOpen, onClose, onFil
         isOpen={confirmDeleteOpen}
         onClose={() => setConfirmDeleteOpen(false)}
         onConfirm={handleConfirmDelete}
-        title="Delete Project File"
+        title="Delete File"
         description={`Are you sure you want to permanently delete "${file.name}"? This action is recorded in the audit log and cannot be undone.`}
         variant="danger"
         confirmText="Delete File"

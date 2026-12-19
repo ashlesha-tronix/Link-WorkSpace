@@ -53,8 +53,10 @@ from backend.app.services.storage_service import (
     StorageError,
     build_binary_response,
     build_task_attachment_key,
+    is_valid_task_storage_key,
     raise_post_commit_cleanup_failure,
     read_upload_bytes,
+    resolve_safe_inline_preview_media_type,
     sanitize_filename,
     storage_service,
     validate_object_key,
@@ -1832,12 +1834,23 @@ async def preview_task_attachment(
     if not attachment:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found")
 
+    media_type = resolve_safe_inline_preview_media_type(attachment.filename)
+    if not media_type:
+        ext = Path(attachment.filename or "").suffix.lower()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "preview_not_supported",
+                "message": f"Inline preview is not supported for '{ext or 'this'}' files.",
+            },
+        )
+
     try:
         clean_key = validate_object_key(attachment.storage_key)
         obj = await storage_service.get_bytes(
             clean_key,
             legacy_local_path=_resolve_task_attachment_legacy_path(attachment),
-            default_content_type=attachment.mime_type or "application/octet-stream",
+            default_content_type=media_type,
         )
     except StorageError as exc:
         if exc.status_code == 404:
@@ -1847,7 +1860,12 @@ async def preview_task_attachment(
             ) from exc
         raise exc.to_http_exception() from exc
 
-    return build_binary_response(obj, filename=attachment.filename, inline=True)
+    return build_binary_response(
+        obj,
+        filename=attachment.filename,
+        inline=True,
+        media_type_override=media_type,
+    )
 
 
 @router.post("/{task_id}/attachments", response_model=TaskAttachmentRead, status_code=status.HTTP_201_CREATED, summary="Register attachment metadata")
@@ -1865,6 +1883,15 @@ async def register_attachment(
         clean_key = validate_object_key(payload.storage_key)
     except StorageError as exc:
         raise exc.to_http_exception() from exc
+    task_org_id = task.organization_id or (task.project.organization_id if task.project else current_user.organization_id)
+    if not is_valid_task_storage_key(clean_key, task_org_id, task.id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_storage_key",
+                "message": "Storage key must belong to the target task and active organization.",
+            },
+        )
     if payload.file_size < 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="File size cannot be negative")
 

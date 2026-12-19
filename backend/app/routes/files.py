@@ -14,7 +14,19 @@ from backend.app.core.config import settings
 from backend.app.database import get_db
 from backend.app.dependencies import get_current_active_user
 from backend.app.models import AuditLog, ProjectFile, Project, ProjectActivity, User
-from backend.app.schemas import ProjectFileCreate, ProjectFileRead, ProjectFileUpdate
+from backend.app.schemas import (
+    CentralFileLibraryResponse,
+    CentralFileStatsRead,
+    ProjectFileCreate,
+    ProjectFileRead,
+    ProjectFileUpdate,
+)
+from backend.app.services.central_files_service import (
+    delete_central_library_file,
+    get_central_library_stats,
+    list_central_library_files,
+    stream_central_library_file,
+)
 from backend.app.services.project_auth import (
     accessible_project_filter,
     can_delete_project_file,
@@ -202,6 +214,74 @@ async def get_files_stats(
         "images_count": images_count,
         "spreadsheets_count": spreadsheets_count,
     }
+
+
+@router.get("/library", response_model=CentralFileLibraryResponse)
+async def get_central_files_library(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=100),
+    project_id: Optional[str] = Query(None, description="Filter by project ID or key"),
+    source: Optional[str] = Query(None, description="Filter by source (all, project_file, task, ticket, discussion)"),
+    file_type: Optional[str] = Query(None, description="Filter by type (document, design, schema, media, archive)"),
+    uploader_id: Optional[str] = Query(None, description="Filter by uploader user ID"),
+    search: Optional[str] = Query(None, description="Search filename, uploader, project, or ticket/task ref"),
+    sort_by: str = Query("recent", description="Sort order (recent, newest, oldest, alpha, name_desc, size)"),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Unified paginated Central Files library across authorized project, task, ticket, and discussion files."""
+    return await list_central_library_files(
+        db,
+        current_user,
+        page=page,
+        page_size=page_size,
+        project_id=project_id,
+        source=source,
+        file_type=file_type,
+        uploader_id=uploader_id,
+        search=search,
+        sort_by=sort_by,
+    )
+
+
+@router.get("/library/stats", response_model=CentralFileStatsRead)
+async def get_central_files_library_stats(
+    project_id: Optional[str] = Query(None, description="Optional project ID or key"),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """SQL-aggregated storage & source counts for Central Files scoped to selected project or organization."""
+    return await get_central_library_stats(db, current_user, project_id=project_id)
+
+
+@router.get("/library/{file_uid}/preview")
+async def preview_central_library_file(
+    file_uid: str,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Authenticated inline preview for any authorized source-qualified Central File."""
+    return await stream_central_library_file(file_uid, current_user, db, inline=True)
+
+
+@router.get("/library/{file_uid}/download")
+async def download_central_library_file(
+    file_uid: str,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Authenticated attachment download for any authorized source-qualified Central File."""
+    return await stream_central_library_file(file_uid, current_user, db, inline=False)
+
+
+@router.delete("/library/{file_uid}", status_code=status.HTTP_200_OK)
+async def delete_central_library_file_endpoint(
+    file_uid: str,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete an authorized Central File using source-specific permission and lifecycle enforcement."""
+    return await delete_central_library_file(file_uid, current_user, db)
 
 
 @router.get("", response_model=List[ProjectFileRead])

@@ -57,7 +57,8 @@ export const DiscussionAttachmentPicker = ({
                 )
               );
             }
-          }
+          },
+          { scope: 'pending_discussion' }
         );
 
         setPendingFiles((prev) =>
@@ -123,7 +124,12 @@ export const DiscussionAttachmentPicker = ({
   };
 
   const handleRemove = (fileId) => {
+    const target = pendingFiles.find((f) => f.id === fileId);
     setPendingFiles((prev) => prev.filter((f) => f.id !== fileId));
+    if (target?.attachmentId) {
+      const targetDiscId = discussionId && discussionId !== 'new' && discussionId !== 'composer' ? discussionId : null;
+      discussionsService.deleteAttachment(targetDiscId, target.attachmentId).catch(() => {});
+    }
   };
 
   // Drag and drop handlers

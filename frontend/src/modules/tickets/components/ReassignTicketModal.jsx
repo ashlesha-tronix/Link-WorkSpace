@@ -117,14 +117,19 @@ export const ReassignTicketModal = ({
       )
     );
     try {
-      const res = await ticketsService.addAttachment(ticket.id, fileItem.file, (evt) => {
-        if (evt.total) {
-          const pct = Math.round((evt.loaded * 100) / evt.total);
-          setPendingFiles((prev) =>
-            prev.map((f) => (f.id === fileItem.id ? { ...f, progress: pct } : f))
-          );
-        }
-      });
+      const res = await ticketsService.addAttachment(
+        ticket.id,
+        fileItem.file,
+        (evt) => {
+          if (evt.total) {
+            const pct = Math.round((evt.loaded * 100) / evt.total);
+            setPendingFiles((prev) =>
+              prev.map((f) => (f.id === fileItem.id ? { ...f, progress: pct } : f))
+            );
+          }
+        },
+        { scope: 'pending_comment' }
+      );
       setPendingFiles((prev) =>
         prev.map((f) =>
           f.id === fileItem.id

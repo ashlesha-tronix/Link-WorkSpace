@@ -981,6 +981,7 @@ class TicketAttachmentRead(BaseSchema):
     comment_id: Optional[str] = None
     discussion_id: Optional[str] = None
     discussion_comment_id: Optional[str] = None
+    attachment_scope: Optional[str] = None
     size_bytes: int = 0
     file_url: str = ""
     created_at: datetime
@@ -1368,6 +1369,72 @@ class ProjectFileRead(ProjectFileBase):
 class ProjectFileUpdate(BaseSchema):
     is_pinned: Optional[bool] = None
     linked_task_number: Optional[str] = None
+
+
+class CentralFileUploaderSummary(BaseSchema):
+    id: str
+    full_name: str
+    display_name: Optional[str] = None
+    email: Optional[str] = None
+    avatar_url: Optional[str] = None
+    role: Optional[str] = "member"
+
+
+class CentralFileProjectSummary(BaseSchema):
+    id: str
+    name: str
+    key: Optional[str] = None
+
+
+class CentralFileStatsRead(BaseSchema):
+    total_files: int = 0
+    total_bytes: int = 0
+    total_storage_formatted: str = "0 B"
+    pdf_count: int = 0
+    images_count: int = 0
+    external_link_count: int = 0
+    by_source: Dict[str, int] = Field(default_factory=dict)
+    stats_scope: str = "organization"
+
+
+class CentralFileItemRead(BaseSchema):
+    id: str
+    uid: str
+    raw_id: str
+    source_kind: str
+    source_group: str
+    source_label: str
+    name: str
+    file_type: str = "document"
+    mime_type: Optional[str] = None
+    size_bytes: int = 0
+    is_pinned: bool = False
+    is_external_link: bool = False
+    file_url: str = ""
+    preview_supported: bool = False
+    can_delete: bool = False
+    is_internal: bool = False
+    created_at: Optional[datetime] = None
+    project_id: Optional[str] = None
+    project: Optional[CentralFileProjectSummary] = None
+    uploader_id: Optional[str] = None
+    uploader: Optional[CentralFileUploaderSummary] = None
+    resource_type: str
+    resource_id: Optional[str] = None
+    resource_ref: Optional[str] = None
+    resource_title: Optional[str] = None
+    resource_path: str = "/workspace/files"
+    linked_task_number: Optional[str] = None
+
+
+class CentralFileLibraryResponse(BaseSchema):
+    items: List[CentralFileItemRead] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 25
+    total_pages: int = 1
+    stats: CentralFileStatsRead
+    available_uploaders: List[CentralFileUploaderSummary] = Field(default_factory=list)
 
 
 # --- Project Timeline, Sprint & Milestone Schemas ---

@@ -167,6 +167,43 @@ def build_org_logo_key(org_id: str, filename: str) -> str:
     return validate_object_key(f"{build_org_logo_prefix(org_id)}{sanitize_filename(filename)}")
 
 
+SAFE_INLINE_IMAGE_MIME: Dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+SAFE_INLINE_PDF_EXTENSIONS = {".pdf"}
+SAFE_INLINE_TEXT_EXTENSIONS = {".txt", ".md", ".json", ".yaml", ".yml", ".csv", ".sql", ".log"}
+
+
+def resolve_safe_inline_preview_media_type(filename: Optional[str]) -> Optional[str]:
+    """
+    Return safe Content-Type for inline preview (raster images, PDF, plain UTF-8 text),
+    or None for SVG, HTML, executables, archives, and binary documents.
+    """
+    ext = Path(filename or "").suffix.lower()
+    if ext in SAFE_INLINE_IMAGE_MIME:
+        return SAFE_INLINE_IMAGE_MIME[ext]
+    if ext in SAFE_INLINE_PDF_EXTENSIONS:
+        return "application/pdf"
+    if ext in SAFE_INLINE_TEXT_EXTENSIONS:
+        return "text/plain; charset=utf-8"
+    return None
+
+
+def is_valid_task_storage_key(clean_key: str, org_id: Optional[str], task_id: str) -> bool:
+    """Validate that a task attachment storage key belongs strictly to the target org and task."""
+    if not clean_key or not task_id:
+        return False
+    if org_id and clean_key.startswith(f"org/{org_id}/") and f"/tasks/{task_id}/attachments/" in clean_key:
+        return True
+    if clean_key.startswith(f"tasks/{task_id}/"):
+        return True
+    return False
+
+
 def validate_storage_configuration() -> None:
     """Verify configured storage provider settings without exposing credentials."""
     provider = (settings.STORAGE_PROVIDER or "local").strip().lower()

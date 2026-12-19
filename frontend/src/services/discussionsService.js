@@ -53,9 +53,12 @@ export const discussionsService = {
   },
 
   // Attachment management
-  uploadAttachment: async (discussionId, file, onProgress) => {
+  uploadAttachment: async (discussionId, file, onProgress, options = {}) => {
     const formData = new FormData();
     formData.append('file', file);
+    if (options?.scope) {
+      formData.append('scope', options.scope);
+    }
     const url = (discussionId && discussionId !== 'new' && discussionId !== 'composer')
       ? `/discussions/${discussionId}/attachments`
       : `/discussions/attachments`;

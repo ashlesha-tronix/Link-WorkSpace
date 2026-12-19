@@ -12,13 +12,14 @@ from fastapi import (
     APIRouter,
     BackgroundTasks,
     Depends,
+    File,
+    Form,
     Header,
     HTTPException,
     Query,
+    UploadFile,
     WebSocket,
     WebSocketDisconnect,
-    UploadFile,
-    File,
     status,
 )
 from sqlalchemy import select, and_, or_, desc, func, update, delete, inspect as sa_inspect
@@ -1061,23 +1062,45 @@ def _serialize_ticket_read(
         raw_histories = list(getattr(ticket, "assignment_histories", None) or [])
 
     ticket_read = TicketRead.model_validate(ticket)
-    if not include_internal:
-        internal_comment_ids = {
-            c.id for c in (ticket_read.comments or []) if getattr(c, "is_internal", False)
-        }
-        if ticket_read.comments:
-            ticket_read.comments = [
-                c for c in ticket_read.comments if not getattr(c, "is_internal", False)
-            ]
-        if ticket_read.attachments:
-            ticket_read.attachments = [
-                a for a in ticket_read.attachments if getattr(a, "comment_id", None) not in internal_comment_ids
-            ]
-        if ticket_read.activities:
-            ticket_read.activities = [
-                act for act in ticket_read.activities
-                if (getattr(act, "action", "") or "").lower() != "internal_note_added"
-            ]
+    allowed_scopes = {
+        "ticket_direct",
+        "ticket_comment_public",
+    }
+    if include_internal:
+        allowed_scopes.add("ticket_comment_internal")
+
+    internal_comment_ids = {
+        c.id for c in (ticket_read.comments or []) if getattr(c, "is_internal", False)
+    }
+    if not include_internal and ticket_read.comments:
+        ticket_read.comments = [
+            c for c in ticket_read.comments if not getattr(c, "is_internal", False)
+        ]
+
+    def _is_visible_attachment(att_obj: Any) -> bool:
+        scope = getattr(att_obj, "attachment_scope", None)
+        if scope and scope not in allowed_scopes:
+            return False
+        if not include_internal and getattr(att_obj, "comment_id", None) in internal_comment_ids:
+            return False
+        return True
+
+    if ticket_read.comments:
+        for comment_item in ticket_read.comments:
+            if getattr(comment_item, "attachments", None):
+                comment_item.attachments = [
+                    a for a in comment_item.attachments if _is_visible_attachment(a)
+                ]
+
+    if ticket_read.attachments:
+        ticket_read.attachments = [
+            a for a in ticket_read.attachments if _is_visible_attachment(a)
+        ]
+    if not include_internal and ticket_read.activities:
+        ticket_read.activities = [
+            act for act in ticket_read.activities
+            if (getattr(act, "action", "") or "").lower() != "internal_note_added"
+        ]
     if raw_histories:
         hist_items: List[TicketAssignmentHistoryRead] = []
         for h in raw_histories:
@@ -2965,8 +2988,22 @@ async def delete_ticket(
 
     deleted_assignee_id = ticket.assignee_id
     deleted_project_id = ticket.project_id
+    # Clear attachment collections before deleting ticket/comments so delete-orphan deletes attachments
+    # prior to comments and ON DELETE SET NULL never detaches confidential files
+    att_rows = list(ticket.attachments or [])
+    cleanup_targets = [resolve_attachment_storage(att) for att in att_rows]
+    for c in (ticket.comments or []):
+        c.attachments.clear()
+    ticket.attachments.clear()
+    await db.flush()
     await db.delete(ticket)
     await db.commit()
+
+    for obj_key, legacy_path in cleanup_targets:
+        try:
+            await storage_service.delete(obj_key, legacy_local_path=legacy_path)
+        except Exception:
+            pass
 
     if deleted_assignee_id:
         await _broadcast_mandatory_ack_sync(
@@ -3556,6 +3593,7 @@ async def fetch_attachment_binary_response(
     att: TicketAttachment,
     *,
     inline: bool = False,
+    media_type_override: Optional[str] = None,
 ):
     """Fetch attachment bytes from active object storage (or legacy disk on 404) with safe headers."""
     obj_key, legacy_path = resolve_attachment_storage(att)
@@ -3563,7 +3601,7 @@ async def fetch_attachment_binary_response(
         obj = await storage_service.get_bytes(
             obj_key,
             legacy_local_path=legacy_path,
-            default_content_type=att.content_type or "application/octet-stream",
+            default_content_type=media_type_override or att.content_type or "application/octet-stream",
         )
     except StorageError as exc:
         if exc.status_code == 404:
@@ -3577,7 +3615,7 @@ async def fetch_attachment_binary_response(
         obj,
         filename=att.original_name or att.filename,
         inline=inline,
-        media_type_override=att.content_type or obj.content_type or "application/octet-stream",
+        media_type_override=media_type_override or att.content_type or obj.content_type or "application/octet-stream",
     )
 
 
@@ -3585,6 +3623,48 @@ async def delete_attachment_binary(att: TicketAttachment) -> None:
     """Remove stored attachment object (and any legacy local file) cleanly."""
     obj_key, legacy_path = resolve_attachment_storage(att)
     await storage_service.delete(obj_key, legacy_local_path=legacy_path)
+
+
+async def _validate_and_link_ticket_comment_attachments(
+    db: AsyncSession,
+    ticket: Ticket,
+    attachment_ids: Optional[List[str]],
+    current_user: User,
+    *,
+    is_internal: bool,
+) -> List[TicketAttachment]:
+    unique_ids = list(dict.fromkeys(attachment_ids or []))
+    if not unique_ids:
+        return []
+    max_files_per_comment = getattr(settings, "ATTACHMENT_MAX_FILES_PER_COMMENT", 5)
+    if len(unique_ids) > max_files_per_comment:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "attachment_limit_exceeded",
+                "message": f"A comment can have at most {max_files_per_comment} attachments.",
+            },
+        )
+    att_res = await db.execute(
+        select(TicketAttachment).where(
+            TicketAttachment.ticket_id == ticket.id,
+            TicketAttachment.discussion_id.is_(None),
+            TicketAttachment.comment_id.is_(None),
+            TicketAttachment.uploader_id == current_user.id,
+            TicketAttachment.attachment_scope.in_(("pending_comment", "ticket_direct")),
+            TicketAttachment.id.in_(unique_ids),
+        )
+    )
+    verified_attachments = list(att_res.scalars().all())
+    if len(verified_attachments) != len(unique_ids):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_attachments",
+                "message": "One or more attachment IDs are invalid, unauthorized, or already linked.",
+            },
+        )
+    return verified_attachments
 
 
 @router.post("/{ticket_id}/comments", response_model=TicketCommentRead, status_code=status.HTTP_201_CREATED)
@@ -3619,27 +3699,13 @@ async def add_ticket_comment(
             detail={"code": "invalid_comment", "message": "A comment must have text content or at least one attachment."}
         )
 
-    max_files_per_comment = getattr(settings, "ATTACHMENT_MAX_FILES_PER_COMMENT", 5)
-    if len(att_ids) > max_files_per_comment:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"code": "attachment_limit_exceeded", "message": f"A comment can have at most {max_files_per_comment} attachments."}
-        )
-
-    verified_attachments = []
-    if att_ids:
-        att_res = await db.execute(
-            select(TicketAttachment).where(
-                TicketAttachment.ticket_id == ticket.id,
-                TicketAttachment.id.in_(att_ids)
-            )
-        )
-        verified_attachments = att_res.scalars().all()
-        if len(verified_attachments) != len(att_ids):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={"code": "invalid_attachments", "message": "One or more attachment IDs are invalid for this ticket."}
-            )
+    verified_attachments = await _validate_and_link_ticket_comment_attachments(
+        db,
+        ticket,
+        att_ids,
+        current_user,
+        is_internal=is_internal_comment,
+    )
 
     now = datetime.now(timezone.utc)
     comment = TicketComment(
@@ -3652,8 +3718,10 @@ async def add_ticket_comment(
     db.add(comment)
     await db.flush()
 
+    target_scope = "ticket_comment_internal" if is_internal_comment else "ticket_comment_public"
     for att in verified_attachments:
         att.comment_id = comment.id
+        att.attachment_scope = target_scope
 
     recorded_first_response = False
     if _is_qualifying_first_response_comment(
@@ -3731,6 +3799,7 @@ async def add_ticket_comment(
 async def upload_ticket_attachment(
     ticket_id: str,
     file: UploadFile = File(...),
+    scope: Optional[str] = Form(None),
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -3738,16 +3807,27 @@ async def upload_ticket_attachment(
     Secure multipart upload endpoint:
     - Rate limits uploads per user (429 with Retry-After).
     - Verifies ticket existence and server-side organization authorization.
+    - Enforces server-controlled attachment_scope ('ticket_direct' or 'pending_comment').
     - Enforces per-ticket file count limit.
     - Enforces max file size (10 MB default) while streaming in chunks.
     - Validates binary magic bytes and text integrity (rejects executables, scripts, html, svg, archives).
     - Stores file outside web root under random name, keeping sanitized original name in DB.
     - Generates AuditLog entry (name, size, ticket; never contents).
-    - Broadcasts websocket event.
+    - Broadcasts websocket event only for direct ticket attachments (never pending composer uploads).
     """
     check_upload_rate_limit(current_user.id)
     ticket = await _get_authorized_ticket(ticket_id, current_user, db, require_write=True)
     ensure_ticket_acknowledged_for_mutation(ticket, current_user, action_label="upload attachments")
+
+    requested_scope = (scope or "ticket_direct").strip().lower()
+    if requested_scope not in ("ticket_direct", "pending_comment"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_attachment_scope",
+                "message": "Invalid attachment scope. Allowed scopes: ticket_direct, pending_comment.",
+            },
+        )
 
     max_ticket_files = getattr(settings, "ATTACHMENT_MAX_FILES_PER_TICKET", 50)
     count_res = await db.execute(
@@ -3795,6 +3875,7 @@ async def upload_ticket_attachment(
         id=att_id,
         ticket_id=ticket.id,
         uploader_id=current_user.id,
+        attachment_scope=requested_scope,
         filename=safe_name,
         original_name=safe_name,
         stored_name=object_key,
@@ -3813,20 +3894,22 @@ async def upload_ticket_attachment(
             "name": safe_name,
             "size_bytes": total_bytes,
             "ticket_id": ticket.id,
-            "ticket_number": ticket.ticket_number
+            "ticket_number": ticket.ticket_number,
+            "scope": requested_scope,
         })
     )
     db.add(audit_entry)
 
-    act = TicketActivity(
-        ticket_id=ticket.id,
-        actor_id=current_user.id,
-        action="attachment_added",
-        old_value=None,
-        new_value=f"{safe_name} ({total_bytes} bytes)",
-        created_at=now,
-    )
-    db.add(act)
+    if requested_scope == "ticket_direct":
+        act = TicketActivity(
+            ticket_id=ticket.id,
+            actor_id=current_user.id,
+            action="attachment_added",
+            old_value=None,
+            new_value=f"{safe_name} ({total_bytes} bytes)",
+            created_at=now,
+        )
+        db.add(act)
     try:
         await db.commit()
     except Exception:
@@ -3842,25 +3925,26 @@ async def upload_ticket_attachment(
     )
     out_att = res_att.scalars().first()
 
-    workspace_id = ticket.project.organization_id
-    await broadcast_project_ws(
-        db,
-        ticket.project,
-        workspace_id,
-        event_type="attachment_added",
-        data={"ticket_id": ticket.id, "attachment": TicketAttachmentRead.model_validate(out_att).model_dump(mode="json")},
-    )
-    await broadcast_project_ws(
-        db,
-        ticket.project,
-        workspace_id,
-        event_type="ticket_attachment_changed",
-        data={
-            "ticket_id": ticket.id,
-            "action": "added",
-            "attachment": TicketAttachmentRead.model_validate(out_att).model_dump(mode="json")
-        },
-    )
+    if requested_scope == "ticket_direct":
+        workspace_id = ticket.project.organization_id
+        await broadcast_project_ws(
+            db,
+            ticket.project,
+            workspace_id,
+            event_type="attachment_added",
+            data={"ticket_id": ticket.id, "attachment": TicketAttachmentRead.model_validate(out_att).model_dump(mode="json")},
+        )
+        await broadcast_project_ws(
+            db,
+            ticket.project,
+            workspace_id,
+            event_type="ticket_attachment_changed",
+            data={
+                "ticket_id": ticket.id,
+                "action": "added",
+                "attachment": TicketAttachmentRead.model_validate(out_att).model_dump(mode="json")
+            },
+        )
 
     return out_att
 
@@ -3871,20 +3955,84 @@ async def list_ticket_attachments(
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """List attachments for an authorized ticket."""
+    """List attachments for an authorized ticket (excludes pending composer uploads and unverified legacy records)."""
     ticket = await _get_authorized_ticket(ticket_id, current_user, db, load_relations=False)
     can_internal = await can_user_access_internal_comments(db, current_user, ticket)
+    allowed_scopes = (
+        ("ticket_direct", "ticket_comment_public", "ticket_comment_internal")
+        if can_internal
+        else ("ticket_direct", "ticket_comment_public")
+    )
     att_query = (
         select(TicketAttachment)
         .options(joinedload(TicketAttachment.uploader))
-        .where(TicketAttachment.ticket_id == ticket.id)
+        .outerjoin(TicketComment, TicketAttachment.comment_id == TicketComment.id)
+        .where(
+            TicketAttachment.ticket_id == ticket.id,
+            TicketAttachment.discussion_id.is_(None),
+            TicketAttachment.attachment_scope.in_(allowed_scopes),
+        )
     )
     if not can_internal:
-        att_query = att_query.outerjoin(
-            TicketComment, TicketAttachment.comment_id == TicketComment.id
-        ).where(or_(TicketAttachment.comment_id.is_(None), TicketComment.is_internal.is_(False)))
+        att_query = att_query.where(
+            or_(
+                and_(TicketAttachment.attachment_scope == "ticket_direct", TicketAttachment.comment_id.is_(None)),
+                and_(
+                    TicketAttachment.attachment_scope == "ticket_comment_public",
+                    TicketComment.id.isnot(None),
+                    TicketComment.is_internal.is_(False),
+                ),
+            )
+        )
+    else:
+        att_query = att_query.where(
+            or_(
+                and_(TicketAttachment.attachment_scope == "ticket_direct", TicketAttachment.comment_id.is_(None)),
+                and_(
+                    TicketAttachment.attachment_scope.in_(("ticket_comment_public", "ticket_comment_internal")),
+                    TicketComment.id.isnot(None),
+                ),
+            )
+        )
     res = await db.execute(att_query.order_by(TicketAttachment.created_at.desc()))
     return res.unique().scalars().all()
+
+
+async def _verify_ticket_attachment_read_access(
+    att: Optional[TicketAttachment],
+    ticket: Ticket,
+    current_user: User,
+    db: AsyncSession,
+) -> TicketAttachment:
+    """Enforce provenance and internal-comment confidentiality for ticket attachment reads."""
+    if not att or att.discussion_id is not None:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+
+    scope = att.attachment_scope
+    if scope == "pending_comment":
+        if att.uploader_id != current_user.id or att.comment_id is not None:
+            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+        return att
+
+    if scope not in ("ticket_direct", "ticket_comment_public", "ticket_comment_internal"):
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+
+    if scope == "ticket_comment_internal":
+        if not await can_user_access_internal_comments(db, current_user, ticket):
+            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+
+    if att.comment_id:
+        is_int_att = await db.scalar(
+            select(TicketComment.is_internal).where(TicketComment.id == att.comment_id)
+        )
+        if is_int_att is None:
+            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+        if is_int_att and not await can_user_access_internal_comments(db, current_user, ticket):
+            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+    elif scope != "ticket_direct":
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+
+    return att
 
 
 @router.get("/{ticket_id}/attachments/{attachment_id}/download")
@@ -3907,16 +4055,7 @@ async def download_ticket_attachment(
             or_(TicketAttachment.id == attachment_id, TicketAttachment.file_url.ilike(f"%{attachment_id}%"))
         )
     )
-    att = att_res.scalars().first()
-    if not att:
-        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
-    if att.comment_id:
-        is_int_att = await db.scalar(
-            select(TicketComment.is_internal).where(TicketComment.id == att.comment_id)
-        )
-        if is_int_att and not await can_user_access_internal_comments(db, current_user, ticket):
-            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
-
+    att = await _verify_ticket_attachment_read_access(att_res.scalars().first(), ticket, current_user, db)
     return await fetch_attachment_binary_response(att, inline=False)
 
 
@@ -3940,15 +4079,7 @@ async def preview_ticket_attachment(
             or_(TicketAttachment.id == attachment_id, TicketAttachment.file_url.ilike(f"%{attachment_id}%"))
         )
     )
-    att = att_res.scalars().first()
-    if not att:
-        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
-    if att.comment_id:
-        is_int_att = await db.scalar(
-            select(TicketComment.is_internal).where(TicketComment.id == att.comment_id)
-        )
-        if is_int_att and not await can_user_access_internal_comments(db, current_user, ticket):
-            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+    att = await _verify_ticket_attachment_read_access(att_res.scalars().first(), ticket, current_user, db)
 
     if att.content_type not in ("image/png", "image/jpeg", "image/webp", "image/gif"):
         raise HTTPException(
@@ -3968,8 +4099,9 @@ async def delete_ticket_attachment(
 ):
     """
     Delete attachment endpoint:
-    - Only the uploader and organization owner/admin may delete.
-    - Removes the stored file from disk.
+    - Pending composer attachments may be deleted only by their uploader.
+    - Exposed attachments may be deleted only by the uploader or organization owner/admin.
+    - Removes the stored file from storage post-commit.
     - Records an AuditLog entry.
     """
     ticket = await _get_authorized_ticket(ticket_id, current_user, db, require_write=True)
@@ -3981,13 +4113,28 @@ async def delete_ticket_attachment(
         )
     )
     att = att_res.scalars().first()
-    if not att:
+    if not att or att.discussion_id is not None:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+    if att.attachment_scope == "legacy_unverified":
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+    is_pending = att.attachment_scope == "pending_comment"
+    if is_pending:
+        if att.uploader_id != current_user.id or att.comment_id is not None:
+            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+    elif att.attachment_scope not in ("ticket_direct", "ticket_comment_public", "ticket_comment_internal"):
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+
     att_ws_users: Optional[List[str]] = None
+    if att.attachment_scope == "ticket_comment_internal":
+        if not await can_user_access_internal_comments(db, current_user, ticket):
+            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+        att_ws_users = await _resolve_internal_comment_ws_user_ids(db, ticket)
     if att.comment_id:
         is_int_att = await db.scalar(
             select(TicketComment.is_internal).where(TicketComment.id == att.comment_id)
         )
+        if is_int_att is None:
+            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
         if is_int_att:
             if not await can_user_access_internal_comments(db, current_user, ticket):
                 raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
@@ -4030,33 +4177,35 @@ async def delete_ticket_attachment(
     )
     db.add(audit_entry)
 
-    act = TicketActivity(
-        ticket_id=tkt_id,
-        actor_id=current_user.id,
-        action="attachment_deleted",
-        old_value=att_name,
-        new_value=None,
-        created_at=datetime.now(timezone.utc)
-    )
-    db.add(act)
+    if not is_pending:
+        act = TicketActivity(
+            ticket_id=tkt_id,
+            actor_id=current_user.id,
+            action="attachment_deleted",
+            old_value=att_name,
+            new_value=None,
+            created_at=datetime.now(timezone.utc)
+        )
+        db.add(act)
     await db.commit()
 
-    await broadcast_project_ws(
-        db,
-        project_obj,
-        workspace_id,
-        event_type="attachment_deleted",
-        data={"ticket_id": tkt_id, "attachment_id": attachment_id},
-        precomputed_user_ids=att_ws_users,
-    )
-    await broadcast_project_ws(
-        db,
-        project_obj,
-        workspace_id,
-        event_type="ticket_attachment_changed",
-        data={"ticket_id": tkt_id, "action": "deleted", "attachment_id": attachment_id},
-        precomputed_user_ids=att_ws_users,
-    )
+    if not is_pending:
+        await broadcast_project_ws(
+            db,
+            project_obj,
+            workspace_id,
+            event_type="attachment_deleted",
+            data={"ticket_id": tkt_id, "attachment_id": attachment_id},
+            precomputed_user_ids=att_ws_users,
+        )
+        await broadcast_project_ws(
+            db,
+            project_obj,
+            workspace_id,
+            event_type="ticket_attachment_changed",
+            data={"ticket_id": tkt_id, "action": "deleted", "attachment_id": attachment_id},
+            precomputed_user_ids=att_ws_users,
+        )
 
     try:
         await storage_service.delete(target_key, legacy_local_path=target_legacy)
@@ -5373,13 +5522,16 @@ async def pass_ticket(
     await db.flush()
 
     if payload.attachment_ids:
-        for att_id in payload.attachment_ids:
-            att_res = await db.execute(
-                select(TicketAttachment).where(TicketAttachment.id == att_id, TicketAttachment.ticket_id == ticket.id)
-            )
-            att_obj = att_res.scalars().first()
-            if att_obj:
-                att_obj.comment_id = comment.id
+        verified_pass_atts = await _validate_and_link_ticket_comment_attachments(
+            db,
+            ticket,
+            payload.attachment_ids,
+            current_user,
+            is_internal=False,
+        )
+        for att_obj in verified_pass_atts:
+            att_obj.comment_id = comment.id
+            att_obj.attachment_scope = "ticket_comment_public"
 
     act = TicketActivity(
         ticket_id=ticket.id,
@@ -6394,13 +6546,16 @@ async def reassign_ticket_endpoint(
     await db.flush()
 
     if payload.attachment_ids:
-        for att_id in payload.attachment_ids:
-            att_res = await db.execute(
-                select(TicketAttachment).where(TicketAttachment.id == att_id, TicketAttachment.ticket_id == ticket.id)
-            )
-            att_obj = att_res.scalars().first()
-            if att_obj:
-                att_obj.comment_id = comment.id
+        verified_reassign_atts = await _validate_and_link_ticket_comment_attachments(
+            db,
+            ticket,
+            payload.attachment_ids,
+            current_user,
+            is_internal=False,
+        )
+        for att_obj in verified_reassign_atts:
+            att_obj.comment_id = comment.id
+            att_obj.attachment_scope = "ticket_comment_public"
 
     act = TicketActivity(
         ticket_id=ticket.id,

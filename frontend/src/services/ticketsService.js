@@ -148,15 +148,21 @@ export const ticketsService = {
     });
   },
 
-  addAttachment: async (ticketId, fileOrFormData, onUploadProgress) => {
+  addAttachment: async (ticketId, fileOrFormData, onUploadProgress, options = {}) => {
     let payload = fileOrFormData;
     let headers = {};
     if (fileOrFormData instanceof File) {
       const formData = new FormData();
       formData.append('file', fileOrFormData);
+      if (options?.scope) {
+        formData.append('scope', options.scope);
+      }
       payload = formData;
       headers = { 'Content-Type': 'multipart/form-data' };
     } else if (fileOrFormData instanceof FormData) {
+      if (options?.scope && !fileOrFormData.has('scope')) {
+        fileOrFormData.append('scope', options.scope);
+      }
       payload = fileOrFormData;
       headers = { 'Content-Type': 'multipart/form-data' };
     }

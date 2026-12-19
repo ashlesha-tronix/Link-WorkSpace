@@ -44,7 +44,8 @@ export const TicketCommentBox = ({ ticketId, onCommentAdded, canPostInternal = t
               )
             );
           }
-        }
+        },
+        { scope: 'pending_comment' }
       );
 
       setPendingFiles((prev) =>
@@ -103,9 +104,13 @@ export const TicketCommentBox = ({ ticketId, onCommentAdded, canPostInternal = t
     }
   };
 
-  // Remove a pending file chip
+  // Remove a pending file chip and best-effort delete pending upload on server
   const handleRemove = (fileId) => {
+    const target = pendingFiles.find((f) => f.id === fileId);
     setPendingFiles((prev) => prev.filter((f) => f.id !== fileId));
+    if (target?.attachmentId && ticketId) {
+      ticketsService.deleteAttachment(ticketId, target.attachmentId).catch(() => {});
+    }
   };
 
   // Drag and Drop handlers

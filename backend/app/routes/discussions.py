@@ -7,7 +7,7 @@ import logging
 from pathlib import Path
 from typing import List, Optional, Dict, Any, Set, Tuple
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile, File, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select, desc, or_, and_, exists
 from sqlalchemy.orm import selectinload
@@ -688,21 +688,31 @@ async def create_discussion(
     await db.flush()
 
     if disc_in.attachment_ids:
-        if len(disc_in.attachment_ids) > 5:
+        unique_att_ids = list(dict.fromkeys(disc_in.attachment_ids))
+        if len(unique_att_ids) > 5:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={"code": "too_many_attachments", "message": "A discussion can have at most 5 attachments."},
             )
         att_res = await db.execute(
             select(TicketAttachment).where(
-                TicketAttachment.id.in_(disc_in.attachment_ids),
+                TicketAttachment.id.in_(unique_att_ids),
                 TicketAttachment.uploader_id == current_user.id,
                 TicketAttachment.discussion_id.is_(None),
+                TicketAttachment.discussion_comment_id.is_(None),
                 TicketAttachment.ticket_id.is_(None),
+                TicketAttachment.attachment_scope == "pending_discussion",
             )
         )
-        for fa in att_res.scalars().all():
+        matched_atts = att_res.scalars().all()
+        if len(matched_atts) != len(unique_att_ids):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"code": "invalid_attachments", "message": "One or more attachments are invalid, unauthorized, or already linked."},
+            )
+        for fa in matched_atts:
             fa.discussion_id = new_disc.id
+            fa.attachment_scope = "discussion_post"
             fa.file_url = f"/api/v1/discussions/{new_disc.id}/attachments/{fa.id}/download"
 
     activity = ProjectActivity(
@@ -910,10 +920,11 @@ async def delete_discussion(
     except StorageError as exc:
         raise exc.to_http_exception() from exc
 
-    # Collect storage cleanup targets before DB deletion commits
-    all_atts = list(disc.attachments or [])
-    for c in (disc.comments or []):
-        all_atts.extend(c.attachments or [])
+    # Collect ALL attachment rows belonging to this discussion (including pending_discussion / legacy_unverified)
+    all_atts_res = await db.execute(
+        select(TicketAttachment).where(TicketAttachment.discussion_id == discussion_id)
+    )
+    all_atts = list(all_atts_res.scalars().all())
     cleanup_targets = [(att.id, *resolve_attachment_storage(att)) for att in all_atts]
 
     disc_title = disc.title
@@ -923,6 +934,17 @@ async def delete_discussion(
         if is_restricted_project(disc.project)
         else None
     )
+    handled_ids = {att.id for att in (disc.attachments or [])}
+    for c in (disc.comments or []):
+        handled_ids.update(att.id for att in (c.attachments or []))
+
+    disc.attachments.clear()
+    for c in (disc.comments or []):
+        c.attachments.clear()
+    for att in all_atts:
+        if att.id not in handled_ids:
+            await db.delete(att)
+    await db.flush()
     await db.delete(disc)
     db.add(
         AuditLog(
@@ -1047,22 +1069,40 @@ async def add_comment_to_discussion(
     await db.flush()
 
     if comment_in.attachment_ids:
-        if len(comment_in.attachment_ids) > 5:
+        unique_att_ids = list(dict.fromkeys(comment_in.attachment_ids))
+        if len(unique_att_ids) > 5:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={"code": "too_many_attachments", "message": "A reply can have at most 5 attachments."},
             )
         att_res = await db.execute(
             select(TicketAttachment).where(
-                TicketAttachment.id.in_(comment_in.attachment_ids),
+                TicketAttachment.id.in_(unique_att_ids),
                 TicketAttachment.uploader_id == current_user.id,
-                TicketAttachment.discussion_id.in_([None, disc.id]),
                 TicketAttachment.ticket_id.is_(None),
+                TicketAttachment.discussion_comment_id.is_(None),
+                or_(
+                    and_(
+                        TicketAttachment.discussion_id.is_(None),
+                        TicketAttachment.attachment_scope == "pending_discussion",
+                    ),
+                    and_(
+                        TicketAttachment.discussion_id == disc.id,
+                        TicketAttachment.attachment_scope.in_(("pending_discussion", "discussion_post")),
+                    ),
+                ),
             )
         )
-        for fa in att_res.scalars().all():
+        matched_atts = att_res.scalars().all()
+        if len(matched_atts) != len(unique_att_ids):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"code": "invalid_attachments", "message": "One or more attachments are invalid, unauthorized, or already linked."},
+            )
+        for fa in matched_atts:
             fa.discussion_id = disc.id
             fa.discussion_comment_id = new_comment.id
+            fa.attachment_scope = "discussion_reply"
             fa.file_url = f"/api/v1/discussions/{disc.id}/attachments/{fa.id}/download"
 
     activity = ProjectActivity(
@@ -1271,6 +1311,8 @@ async def delete_discussion_comment(
     disc_id_val = disc.id
     disc_project = disc.project
 
+    comment.attachments.clear()
+    await db.flush()
     await db.delete(comment)
     await db.commit()
 
@@ -1309,9 +1351,32 @@ async def _process_upload(
     current_user: User,
     db: AsyncSession,
     discussion: Optional[Discussion] = None,
+    scope: Optional[str] = None,
 ) -> TicketAttachment:
     """Reusable secure file upload logic enforcing size, allowlist, and magic bytes."""
     check_upload_rate_limit(current_user.id)
+
+    requested_scope = (
+        scope.strip().lower()
+        if scope and scope.strip()
+        else ("discussion_post" if discussion is not None else "pending_discussion")
+    )
+    if discussion is None and requested_scope != "pending_discussion":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_attachment_scope",
+                "message": "Standalone discussion composer uploads must use pending_discussion scope.",
+            },
+        )
+    if discussion is not None and requested_scope not in ("discussion_post", "pending_discussion"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_attachment_scope",
+                "message": "Invalid attachment scope. Allowed scopes: discussion_post, pending_discussion.",
+            },
+        )
 
     safe_name = sanitize_filename(file.filename, default="attachment.bin")
 
@@ -1360,6 +1425,7 @@ async def _process_upload(
         ticket_id=None,
         discussion_id=disc_id,
         uploader_id=current_user.id,
+        attachment_scope=requested_scope,
         filename=safe_name,
         original_name=safe_name,
         stored_name=object_key,
@@ -1404,6 +1470,7 @@ async def _process_upload(
 async def upload_standalone_discussion_attachment(
     file: UploadFile = File(...),
     project_id: Optional[str] = Query(None),
+    scope: Optional[str] = Form(None),
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -1434,7 +1501,7 @@ async def upload_standalone_discussion_attachment(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={"code": "viewer_read_only", "message": "Read-only Viewers are not permitted to upload discussion attachments."},
             )
-    return await _process_upload(file, current_user, db, discussion=None)
+    return await _process_upload(file, current_user, db, discussion=None, scope=scope)
 
 
 @router.post("/{discussion_id}/attachments", response_model=TicketAttachmentRead, status_code=status.HTTP_201_CREATED)
@@ -1442,15 +1509,18 @@ async def upload_discussion_attachment(
     discussion_id: str,
     file: UploadFile = File(...),
     project_id: Optional[str] = Query(None),
+    scope: Optional[str] = Form(None),
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db)
 ):
     """Upload attachment attached to an existing discussion thread."""
     if discussion_id in ("new", "composer"):
-        return await upload_standalone_discussion_attachment(file=file, project_id=project_id, current_user=current_user, db=db)
+        return await upload_standalone_discussion_attachment(
+            file=file, project_id=project_id, scope=scope, current_user=current_user, db=db
+        )
     discussion = await _get_authorized_discussion(discussion_id, current_user, db)
     await ensure_project_write_access(db, discussion.project, current_user, action_label="upload discussion attachments")
-    return await _process_upload(file, current_user, db, discussion=discussion)
+    return await _process_upload(file, current_user, db, discussion=discussion, scope=scope)
 
 
 @router.get("/{discussion_id}/attachments", response_model=List[TicketAttachmentRead])
@@ -1459,12 +1529,21 @@ async def list_discussion_attachments(
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """List all attachments belonging to a discussion thread."""
+    """List exposed attachments belonging to a discussion thread (excludes pending composer uploads and unverified legacy records)."""
     discussion = await _get_authorized_discussion(discussion_id, current_user, db)
     res = await db.execute(
         select(TicketAttachment)
         .options(selectinload(TicketAttachment.uploader))
-        .where(TicketAttachment.discussion_id == discussion.id)
+        .outerjoin(DiscussionComment, DiscussionComment.id == TicketAttachment.discussion_comment_id)
+        .where(
+            TicketAttachment.discussion_id == discussion.id,
+            TicketAttachment.ticket_id.is_(None),
+            TicketAttachment.attachment_scope.in_(("discussion_post", "discussion_reply")),
+            or_(
+                and_(TicketAttachment.attachment_scope == "discussion_post", TicketAttachment.discussion_comment_id.is_(None)),
+                and_(TicketAttachment.attachment_scope == "discussion_reply", DiscussionComment.id.isnot(None)),
+            ),
+        )
         .order_by(TicketAttachment.created_at.desc())
     )
     return res.scalars().all()
@@ -1476,7 +1555,7 @@ async def _resolve_and_verify_attachment(
     db: AsyncSession,
     discussion_id: Optional[str] = None,
 ) -> TicketAttachment:
-    """Verifies access to discussion attachment by organization membership and project visibility."""
+    """Verifies provenance and access to discussion attachment by organization membership and project visibility."""
     query = (
         select(TicketAttachment)
         .options(
@@ -1484,10 +1563,11 @@ async def _resolve_and_verify_attachment(
             selectinload(TicketAttachment.uploader),
         )
         .where(
+            TicketAttachment.ticket_id.is_(None),
             or_(
                 TicketAttachment.id == attachment_id,
                 TicketAttachment.file_url.ilike(f"%{attachment_id}%")
-            )
+            ),
         )
     )
     if discussion_id and discussion_id not in ("new", "composer"):
@@ -1495,26 +1575,49 @@ async def _resolve_and_verify_attachment(
 
     res = await db.execute(query)
     att = res.scalars().first()
-    if not att:
+    if not att or att.attachment_scope not in ("pending_discussion", "discussion_post", "discussion_reply"):
         raise HTTPException(
             status_code=404,
             detail={"code": "not_found", "message": "Attachment record not found"}
         )
 
-    if att.discussion and att.discussion.project:
-        if not await _can_access_project(att.discussion.project, current_user, db):
+    if att.attachment_scope == "pending_discussion":
+        if att.uploader_id != current_user.id or att.discussion_comment_id is not None:
             raise HTTPException(
                 status_code=404,
                 detail={"code": "not_found", "message": "Attachment record not found"}
             )
-    else:
-        if att.uploader_id != current_user.id:
+        if att.discussion and att.discussion.project:
+            if not await _can_access_project(att.discussion.project, current_user, db):
+                raise HTTPException(
+                    status_code=404,
+                    detail={"code": "not_found", "message": "Attachment record not found"}
+                )
+        else:
             active_org_ids = _active_org_ids(current_user)
             if att.uploader and att.uploader.organization_id not in active_org_ids:
                 raise HTTPException(
                     status_code=404,
                     detail={"code": "not_found", "message": "Attachment record not found"}
                 )
+        return att
+
+    if att.attachment_scope == "discussion_reply":
+        if not att.discussion_comment_id:
+            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+        comm_exists = await db.scalar(
+            select(DiscussionComment.id).where(DiscussionComment.id == att.discussion_comment_id)
+        )
+        if not comm_exists:
+            raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+    elif att.discussion_comment_id is not None:
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "Attachment record not found"})
+
+    if not att.discussion or not att.discussion.project or not await _can_access_project(att.discussion.project, current_user, db):
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "not_found", "message": "Attachment record not found"}
+        )
 
     return att
 

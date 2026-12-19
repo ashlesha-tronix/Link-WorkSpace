@@ -157,7 +157,8 @@ const PassTicketModalInner = ({
               prev.map((f) => (f.id === fileItem.id ? { ...f, progress: pct } : f))
             );
           }
-        }
+        },
+        { scope: 'pending_comment' }
       );
 
       setPendingFiles((prev) =>
