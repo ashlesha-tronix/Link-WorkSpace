@@ -1,0 +1,405 @@
+{
+  "title": "Privacy Policy",
+  "sections": [
+    {
+      "number": 1,
+      "heading": "Introduction",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "This Privacy Policy describes how Tronix365 processes personal information in connection with Live Workspace."
+        },
+        {
+          "type": "paragraph",
+          "text": "Depending on the circumstances, Tronix365 may process information for its own platform administration purposes or on behalf of customer organizations."
+        },
+        {
+          "type": "paragraph",
+          "text": "Customer organizations may independently determine how information within their workspaces is collected, used and managed."
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "heading": "Information we collect",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Depending on the features used, Live Workspace may process the following categories of information."
+        },
+        {
+          "type": "subheading",
+          "text": "Account information"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Name and email address.",
+            "Account identifiers and profile information.",
+            "Profile images, where provided.",
+            "Authentication and email verification information.",
+            "Account preferences."
+          ]
+        },
+        {
+          "type": "subheading",
+          "text": "Organization information"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Organization name and branding.",
+            "Membership details and assigned roles.",
+            "Invitations and membership requests.",
+            "Team and project assignments.",
+            "Workspace configuration."
+          ]
+        },
+        {
+          "type": "subheading",
+          "text": "Workspace content"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Projects, tasks and tickets.",
+            "Discussions, comments and replies.",
+            "Uploaded documents and attachments.",
+            "RCA records and ticket assignment history.",
+            "SLA-related information.",
+            "Activity records and notifications."
+          ]
+        },
+        {
+          "type": "subheading",
+          "text": "Technical and operational information"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Authentication and session records.",
+            "Device, browser or network information where collected.",
+            "Application activity and diagnostic logs.",
+            "Security-related events.",
+            "User availability or presence information."
+          ]
+        },
+        {
+          "type": "subheading",
+          "text": "Support information"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Support request categories, subjects and descriptions.",
+            "Requester identity and contact information.",
+            "Support reference identifiers.",
+            "Email delivery status and related operational records."
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "heading": "How information is collected",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Information may be collected when users:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Register or authenticate.",
+            "Join or create an organization.",
+            "Accept invitations.",
+            "Update account or workspace settings.",
+            "Create or interact with projects, tasks, tickets and discussions.",
+            "Upload attachments.",
+            "Submit support requests.",
+            "Use platform features that generate operational or security records."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Information may also be received from authorized organization administrators and supported authentication providers."
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "heading": "How information is used",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Information may be processed to:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Provide and maintain Live Workspace.",
+            "Authenticate users and manage sessions.",
+            "Verify email ownership.",
+            "Manage organizations, memberships and permissions.",
+            "Enable project management and collaboration.",
+            "Process assignments, notifications and SLA-related functionality.",
+            "Deliver account, invitation and support communications.",
+            "Generate authorized dashboards, analytics and reports.",
+            "Investigate technical issues and security incidents.",
+            "Maintain appropriate operational and audit records.",
+            "Comply with applicable legal obligations."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Processing relies on an applicable lawful basis where required by law. Acknowledgment of this Privacy Policy does not constitute blanket consent to unrelated processing."
+        }
+      ]
+    },
+    {
+      "number": 5,
+      "heading": "Organizational access and visibility",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Information submitted within an organization may be accessible to authorized organization owners, administrators, project members and other users according to applicable permissions."
+        },
+        {
+          "type": "paragraph",
+          "text": "Examples include assignments, ticket history, discussion messages, project records and organizational reports."
+        },
+        {
+          "type": "paragraph",
+          "text": "Restricted project content and internal communications are subject to applicable access controls."
+        },
+        {
+          "type": "paragraph",
+          "text": "Users should avoid uploading unnecessary sensitive or confidential personal information."
+        }
+      ]
+    },
+    {
+      "number": 6,
+      "heading": "Authentication and Google sign-in",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Live Workspace supports email-based authentication and Google sign-in where configured."
+        },
+        {
+          "type": "paragraph",
+          "text": "When users choose Google sign-in, the platform may receive authorized identity information such as name, email address and account identifiers necessary for authentication."
+        },
+        {
+          "type": "paragraph",
+          "text": "The platform does not require access to unrelated Google account content merely to provide sign-in functionality."
+        },
+        {
+          "type": "paragraph",
+          "text": "Authentication information is processed to establish identity, manage sessions, prevent unauthorized access and maintain account security."
+        }
+      ]
+    },
+    {
+      "number": 7,
+      "heading": "Cookies and session technologies",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Live Workspace uses essential cookies and related session technologies necessary for authentication, CSRF protection, session management, security and application functionality."
+        },
+        {
+          "type": "paragraph",
+          "text": "Additional analytics, advertising or tracking technologies will be disclosed if introduced and managed according to applicable legal requirements."
+        },
+        {
+          "type": "paragraph",
+          "text": "Users may manage browser cookie settings, although disabling essential cookies may prevent authentication or other required functionality."
+        }
+      ]
+    },
+    {
+      "number": 8,
+      "heading": "Third-party service providers",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Live Workspace uses authorized infrastructure and service providers to support its operations, including:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Neon PostgreSQL for database infrastructure.",
+            "Brevo for transactional email communications.",
+            "Configured object storage providers for uploaded files.",
+            "Google for supported authentication functionality.",
+            "Configured application hosting and infrastructure providers."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "These providers process information only as necessary to deliver their respective infrastructure, authentication, storage or communication services."
+        }
+      ]
+    },
+    {
+      "number": 9,
+      "heading": "Information sharing",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Information may be shared with:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Authorized members of the relevant organization.",
+            "Service providers supporting platform operations.",
+            "Authorized support personnel where necessary.",
+            "Legal or regulatory authorities where disclosure is required by law.",
+            "Other recipients where legally permitted and appropriately authorized."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Support requests may be routed to the configured platform support recipient or the relevant organization's designated support recipient, depending on the selected support type."
+        },
+        {
+          "type": "paragraph",
+          "text": "Information is not intentionally disclosed to unauthorized organizations or users."
+        }
+      ]
+    },
+    {
+      "number": 10,
+      "heading": "Data security",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Live Workspace employs technical and organizational safeguards intended to protect information against unauthorized access, alteration, disclosure and loss."
+        },
+        {
+          "type": "paragraph",
+          "text": "These safeguards include:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Authentication and email verification.",
+            "Role-based access controls.",
+            "Organization and project access restrictions.",
+            "Secure session management.",
+            "Controlled attachment access.",
+            "Operational and security monitoring."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "No electronic system can guarantee absolute security."
+        },
+        {
+          "type": "paragraph",
+          "text": "Users and organizations are also responsible for protecting credentials and appropriately managing their access permissions."
+        }
+      ]
+    },
+    {
+      "number": 11,
+      "heading": "Data retention and deletion",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Information is retained for periods reasonably necessary to provide the service, support organizational operations, maintain security and audit records, resolve disputes and comply with applicable legal obligations."
+        },
+        {
+          "type": "paragraph",
+          "text": "Retention periods vary depending on the category of information and applicable organizational or legal requirements."
+        },
+        {
+          "type": "paragraph",
+          "text": "Removing a user from an organization does not necessarily delete organizational work records created by that user."
+        }
+      ]
+    },
+    {
+      "number": 12,
+      "heading": "International data processing",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Depending on the configured infrastructure and service providers, information may be processed or stored in locations outside a user's country of residence."
+        },
+        {
+          "type": "paragraph",
+          "text": "Where applicable, appropriate legal safeguards are applied for international transfers of personal information."
+        }
+      ]
+    },
+    {
+      "number": 13,
+      "heading": "User rights and choices",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Depending on applicable law, users may have rights to:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Request access to their personal information.",
+            "Request correction of inaccurate information.",
+            "Request deletion where applicable.",
+            "Request restriction of or object to certain processing.",
+            "Request data portability where applicable.",
+            "Withdraw consent where processing relies on consent.",
+            "Raise privacy-related complaints."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Requests may require identity verification and coordination with the relevant organization."
+        },
+        {
+          "type": "paragraph",
+          "text": "Certain requests may be subject to legitimate retention requirements and applicable legal exceptions."
+        }
+      ]
+    },
+    {
+      "number": 14,
+      "heading": "Children's privacy",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Live Workspace is intended for authorized organizational and professional collaboration by eligible adult and business users."
+        },
+        {
+          "type": "paragraph",
+          "text": "The service is not directed at children, and applicable age requirements and parental authorization obligations must be respected."
+        }
+      ]
+    },
+    {
+      "number": 15,
+      "heading": "Policy updates and contact",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "This Privacy Policy may be updated to reflect changes in platform functionality, data processing practices or legal requirements."
+        },
+        {
+          "type": "paragraph",
+          "text": "Updated policies will identify their version and effective date. Material changes will be communicated where appropriate."
+        },
+        {
+          "type": "paragraph",
+          "text": "For privacy-related questions or requests, contact:"
+        },
+        {
+          "type": "paragraph",
+          "text": "Tronix365\nEmail: shubham.tronix365@gmail.com"
+        }
+      ]
+    }
+  ]
+}

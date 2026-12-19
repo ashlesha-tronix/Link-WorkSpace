@@ -1,0 +1,294 @@
+{
+  "title": "Terms & Conditions",
+  "sections": [
+    {
+      "number": 1,
+      "heading": "Introduction and acceptance",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "These Terms & Conditions govern access to and use of Live Workspace, a collaborative project management, issue tracking and organizational productivity platform operated by Tronix365."
+        },
+        {
+          "type": "paragraph",
+          "text": "By accepting these Terms and accessing the platform, you agree to comply with the applicable Terms. If you do not agree, you must not continue using the platform."
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "heading": "Description of services",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Live Workspace provides tools for organizational collaboration and work management, including:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Organization and team management.",
+            "Project and task management.",
+            "Ticket creation, assignment and resolution.",
+            "Service Level Agreement (SLA) monitoring.",
+            "Root Cause Analysis (RCA).",
+            "Discussions and collaboration.",
+            "File sharing and attachments.",
+            "Notifications and email communications.",
+            "Dashboards, analytics and reporting.",
+            "Role-based access and workspace administration."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Features may be introduced, modified or discontinued as the platform evolves."
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "heading": "User accounts and eligibility",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Users must have the legal capacity and appropriate organizational authorization to use the service."
+        },
+        {
+          "type": "paragraph",
+          "text": "Users are responsible for:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Providing accurate account information.",
+            "Maintaining the confidentiality of their credentials.",
+            "Completing required identity and email verification.",
+            "Protecting their account from unauthorized access.",
+            "Reporting suspected unauthorized activity promptly."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Users must not impersonate another person or create accounts for fraudulent purposes."
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "heading": "Organizations and workspace administration",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Live Workspace allows authorized users to create, manage and participate in organizations."
+        },
+        {
+          "type": "paragraph",
+          "text": "Organization owners and authorized administrators may manage memberships, permissions, projects, assignments, workspace settings and organizational information according to their assigned privileges."
+        },
+        {
+          "type": "paragraph",
+          "text": "Users joining an organization must comply with its applicable internal policies and authorization requirements."
+        },
+        {
+          "type": "paragraph",
+          "text": "Organizations are responsible for determining appropriate access permissions and ensuring that their use of the platform complies with applicable laws."
+        }
+      ]
+    },
+    {
+      "number": 5,
+      "heading": "Roles and access permissions",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Access to platform features and organizational content depends on assigned roles, memberships, project visibility and applicable permissions."
+        },
+        {
+          "type": "paragraph",
+          "text": "Users must not attempt to bypass access restrictions, obtain unauthorized information or interfere with another user's permissions."
+        },
+        {
+          "type": "paragraph",
+          "text": "Organization membership does not automatically authorize access to every restricted project or resource."
+        }
+      ]
+    },
+    {
+      "number": 6,
+      "heading": "Acceptable use",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Users must not use Live Workspace to:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Engage in unlawful, fraudulent or malicious activities.",
+            "Upload malware or harmful content.",
+            "Harass, threaten or impersonate others.",
+            "Distribute spam or unauthorized communications.",
+            "Access another organization or account without authorization.",
+            "Attempt to bypass authentication or security controls.",
+            "Interfere with platform availability or infrastructure.",
+            "Upload content that infringes intellectual property or privacy rights.",
+            "Extract confidential information without authorization."
+          ]
+        }
+      ]
+    },
+    {
+      "number": 7,
+      "heading": "User-generated content and organizational data",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Users and organizations retain applicable ownership rights in the content they submit to Live Workspace."
+        },
+        {
+          "type": "paragraph",
+          "text": "By submitting content, users authorize Tronix365 to process, store, transmit and display that content as reasonably necessary to provide, maintain, secure and support the service."
+        },
+        {
+          "type": "paragraph",
+          "text": "Users must have appropriate authorization to upload documents, attachments, personal information and other organizational content."
+        },
+        {
+          "type": "paragraph",
+          "text": "The platform does not claim ownership of customer-created projects, tasks, tickets, discussions or uploaded documents merely because they are stored within the service."
+        }
+      ]
+    },
+    {
+      "number": 8,
+      "heading": "Intellectual property",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "The Live Workspace application, software, branding, interface and proprietary platform components are protected by applicable intellectual property laws."
+        },
+        {
+          "type": "paragraph",
+          "text": "Except where expressly permitted by applicable licenses or law, users must not reproduce, distribute, modify or commercially exploit proprietary platform components without authorization."
+        },
+        {
+          "type": "paragraph",
+          "text": "Third-party components remain subject to their respective licenses and ownership rights."
+        }
+      ]
+    },
+    {
+      "number": 9,
+      "heading": "Service availability and operational limitations",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Tronix365 aims to maintain a reliable and secure service. However, uninterrupted availability cannot be guaranteed."
+        },
+        {
+          "type": "paragraph",
+          "text": "The platform may experience interruptions due to maintenance, updates, infrastructure issues, network failures or circumstances outside reasonable control."
+        },
+        {
+          "type": "paragraph",
+          "text": "SLA monitoring features within Live Workspace are organizational work-management tools and do not independently establish a contractual service availability guarantee from the platform provider."
+        }
+      ]
+    },
+    {
+      "number": 10,
+      "heading": "Third-party services",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Live Workspace may rely on third-party infrastructure and service providers for hosting, databases, authentication, email delivery, file storage and related operational functionality."
+        },
+        {
+          "type": "paragraph",
+          "text": "Third-party services may be subject to their own applicable terms and privacy policies."
+        }
+      ]
+    },
+    {
+      "number": 11,
+      "heading": "Privacy and data protection",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Personal information is handled in accordance with the Live Workspace Privacy Policy and applicable legal obligations."
+        },
+        {
+          "type": "paragraph",
+          "text": "Users should review the Privacy Policy to understand the categories of information processed, processing purposes and applicable rights."
+        }
+      ]
+    },
+    {
+      "number": 12,
+      "heading": "Account suspension and termination",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Access may be restricted, suspended or terminated where reasonably necessary due to security concerns, unauthorized activity, material violations of these Terms, legal requirements or organizational membership changes."
+        },
+        {
+          "type": "paragraph",
+          "text": "Organization administrators may remove or modify membership and access within their authorized scope."
+        },
+        {
+          "type": "paragraph",
+          "text": "Account termination does not automatically require deletion of all organizational records, particularly where retention is necessary for legitimate organizational, contractual or legal purposes."
+        }
+      ]
+    },
+    {
+      "number": 13,
+      "heading": "Limitation of liability",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "To the extent permitted by applicable law, Tronix365 shall not be responsible for losses resulting from unauthorized use of accounts, misuse of the platform, inaccurate user-submitted information or circumstances outside its reasonable control."
+        },
+        {
+          "type": "paragraph",
+          "text": "Nothing in these Terms excludes or limits liability or statutory rights where such exclusion or limitation is prohibited by applicable law."
+        }
+      ]
+    },
+    {
+      "number": 14,
+      "heading": "Changes to these Terms",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "These Terms may be updated to reflect changes in platform functionality, operational practices or legal requirements."
+        },
+        {
+          "type": "paragraph",
+          "text": "Updated versions will identify their applicable effective date. Users will be notified of material changes and required to accept updated Terms where appropriate."
+        },
+        {
+          "type": "paragraph",
+          "text": "Previously accepted versions will remain preserved for applicable recordkeeping purposes."
+        }
+      ]
+    },
+    {
+      "number": 15,
+      "heading": "Contact information",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "These Terms are subject to applicable mandatory laws and statutory protections."
+        },
+        {
+          "type": "paragraph",
+          "text": "For questions concerning these Terms or the platform, contact:"
+        },
+        {
+          "type": "paragraph",
+          "text": "Tronix365\nEmail: shubham.tronix365@gmail.com"
+        }
+      ]
+    }
+  ]
+}

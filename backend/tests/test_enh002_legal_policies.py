@@ -853,7 +853,9 @@ def test_alembic_034_upgrade_and_downgrade_isolated_sqlite():
     alembic_cfg.set_main_option("script_location", str(repo_root / "backend" / "migrations"))
 
     script = ScriptDirectory.from_config(alembic_cfg)
-    assert script.get_heads() == ["034_legal_policies_and_acceptances"]
+    heads = script.get_heads()
+    assert len(heads) == 1
+    assert any(r.revision == "034_legal_policies_and_acceptances" for r in script.walk_revisions("base", heads[0]))
 
     spec = importlib.util.spec_from_file_location(
         "mig_034",
@@ -1268,3 +1270,158 @@ async def test_google_oauth_pending_link_persists_legal_acceptance_and_blocks_lo
         ).scalars().all()
         assert len(accs) == 2
         assert {a.acceptance_source for a in accs} == {"google_link"}
+
+
+@pytest.mark.anyio
+async def test_tronix365_v1_files_cli_publication_and_future_version_lifecycle(
+    enh002_env, monkeypatch
+):
+    import argparse
+    import backend.app.cli.publish_legal_policies as cli_mod
+
+    session_factory = enh002_env["session_factory"]
+    monkeypatch.setattr(settings, "LEGAL_COMPANY_NAME", "Tronix365")
+    monkeypatch.setattr(settings, "LEGAL_EFFECTIVE_DATE", "2026-12-19")
+    monkeypatch.setattr(settings, "LEGAL_SUPPORT_EMAIL", "shubham.tronix365@gmail.com")
+    monkeypatch.setattr(settings, "LEGAL_PRIVACY_EMAIL", "shubham.tronix365@gmail.com")
+    monkeypatch.setattr(settings, "LEGAL_GOVERNING_LAW", None)
+    monkeypatch.setattr(settings, "LEGAL_JURISDICTION", None)
+    monkeypatch.setattr(cli_mod, "AsyncSessionLocal", session_factory)
+
+    terms_path = Path("backend/legal/terms-v1.0.0.json")
+    privacy_path = Path("backend/legal/privacy-v1.0.0.json")
+    assert terms_path.is_file()
+    assert privacy_path.is_file()
+
+    rc = await _run_publish(
+        argparse.Namespace(
+            policy_type="both",
+            version="1.0.0",
+            terms_version=None,
+            privacy_version=None,
+            content_file=None,
+            terms_file=str(terms_path),
+            privacy_file=str(privacy_path),
+            approved_by="Bhavesh",
+            approval_reference="ENH002-TEST-1.0.0",
+            legal_approved=True,
+            blockers_resolved=True,
+            no_reacceptance=False,
+        )
+    )
+    assert rc == 0
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        for endpoint in ("/api/v1/legal/policies/terms", "/api/v1/legal/policies/privacy"):
+            res = await client.get(endpoint)
+            assert res.status_code == 200, res.text
+            body = res.json()
+            assert body["company_name"] == "Tronix365"
+            assert body["effective_date"] == "2026-12-19"
+            assert body["contact_email"] == "shubham.tronix365@gmail.com"
+            assert body["governing_law"] is None
+            assert body["jurisdiction"] is None
+            raw_dump = json.dumps(body)
+            assert "[LEGAL_" not in raw_dump
+            assert "require legal approval before publication" not in raw_dump.lower()
+            assert "must be confirmed before" not in raw_dump.lower()
+
+        bundle_res = await client.get("/api/v1/legal/policies")
+        assert bundle_res.status_code == 200
+        assert bundle_res.json()["published"] is True
+
+        # Register a new user accepting Tronix365 v1.0.0
+        reg_res = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "tronix_user@example.io",
+                "password": "StrongPassword123!",
+                "full_name": "Tronix Member",
+                "accept_terms": True,
+                "acknowledge_privacy": True,
+                "terms_version": "1.0.0",
+                "privacy_version": "1.0.0",
+            },
+        )
+        assert reg_res.status_code == 201, reg_res.text
+
+        # Attach user to org_1 and verify v1.0.0 grants workspace access
+        async with session_factory() as db:
+            u_created = (
+                await db.execute(select(User).where(User.email == "tronix_user@example.io"))
+            ).scalars().first()
+            u_created.organization_id = "org_1"
+            u_created.email_verified = True
+            db.add(Membership(user_id=u_created.id, organization_id="org_1", role="member", status="active"))
+            await db.commit()
+
+        # Publish future v1.1.0 with requires_reacceptance=True -> existing user must re-accept
+        async with session_factory() as db:
+            terms_110_sections = json.loads(terms_path.read_text(encoding="utf-8"))["sections"]
+            terms_110_sections[0]["blocks"].append(
+                {"type": "paragraph", "text": "Revision 1.1.0 clarifies operational updates."}
+            )
+            privacy_110_sections = json.loads(privacy_path.read_text(encoding="utf-8"))["sections"]
+            privacy_110_sections[0]["blocks"].append(
+                {"type": "paragraph", "text": "Revision 1.1.0 clarifies operational updates."}
+            )
+            await publish_legal_policies_bundle(
+                db,
+                policies=[
+                    {"policy_type": "terms", "version": "1.1.0", "approved_sections": terms_110_sections},
+                    {"policy_type": "privacy", "version": "1.1.0", "approved_sections": privacy_110_sections},
+                ],
+                approved_by="Bhavesh",
+                approval_reference="ENH002-TEST-1.1.0",
+                legal_approved=True,
+                blockers_resolved=True,
+                requires_reacceptance=True,
+            )
+
+        login_res = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "tronix_user@example.io", "password": "StrongPassword123!"},
+        )
+        assert login_res.status_code == 200
+        csrf_res = await client.get("/api/v1/auth/csrf")
+        assert csrf_res.status_code == 200
+        csrf_tok = csrf_res.json()["csrf_token"]
+        assert (await client.get("/api/v1/projects")).status_code == 403
+
+        # Accept v1.1.0
+        acc_res = await client.post(
+            "/api/v1/legal/accept",
+            headers={"Origin": "http://localhost:5173", "X-CSRF-Token": csrf_tok},
+            json={
+                "accept_terms": True,
+                "acknowledge_privacy": True,
+                "terms_version": "1.1.0",
+                "privacy_version": "1.1.0",
+            },
+        )
+        assert acc_res.status_code == 200, acc_res.text
+        assert (await client.get("/api/v1/projects")).status_code == 200
+
+    async with session_factory() as db:
+        all_policies = (await db.execute(select(LegalPolicy))).scalars().all()
+        assert {(p.policy_type, p.version, p.is_active) for p in all_policies} == {
+            ("terms", "1.0.0", False),
+            ("privacy", "1.0.0", False),
+            ("terms", "1.1.0", True),
+            ("privacy", "1.1.0", True),
+        }
+        u_row = (
+            await db.execute(select(User).where(User.email == "tronix_user@example.io"))
+        ).scalars().first()
+        accs = (
+            await db.execute(
+                select(UserPolicyAcceptance).where(UserPolicyAcceptance.user_id == u_row.id)
+            )
+        ).scalars().all()
+        assert {(a.policy_type, a.policy_version) for a in accs} == {
+            ("terms", "1.0.0"),
+            ("privacy", "1.0.0"),
+            ("terms", "1.1.0"),
+            ("privacy", "1.1.0"),
+        }
