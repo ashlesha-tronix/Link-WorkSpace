@@ -10,12 +10,14 @@ services:
   - type: web
     name: live-workspace-api
     runtime: python
-    plan: free # Upgrade to starter/standard for dedicated CPU and zero spin-down
+    # Free plan sleeps on idle (disconnects WebSockets and pauses 60s SLA & support-retry schedulers).
+    # Upgrade to Starter/Standard for dedicated CPU, always-on background schedulers, and zero spin-down.
+    plan: free
     region: singapore # Matches Neon PostgreSQL/S3 region (aws-ap-southeast-1)
     buildCommand: "pip install -r requirements.txt"
     # Run migrations only during controlled pre-deploy release phase, never during ordinary builds
     preDeployCommand: "python -m alembic upgrade head"
-    # Single worker required while WebSocket rooms and rate limiters are process-local (Redis deferred).
+    # Single worker MUST be preserved until Redis/distributed WebSocket & scheduler coordination is implemented.
     # --proxy-headers preserves client scheme/IP headers when TRUSTED_PROXY_IPS is configured.
     startCommand: "uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers"
     healthCheckPath: /health
@@ -35,6 +37,11 @@ services:
         value: "false"
 
       # Server Binding & Trusted Origins
+      # Recommended production architecture: host frontend SPA (e.g. https://app.<domain>) and
+      # backend API (e.g. https://api.<domain>) on subdomains of one apex domain so AUTH_COOKIE_SAMESITE=lax
+      # and AUTH_COOKIE_DOMAIN=.<domain> work reliably without third-party cookie blocking.
+      # Frontend static hosting must set build-time VITE_API_BASE_URL (https://<api-host>/api/v1),
+      # optional VITE_WS_URL (wss://<api-host>), and SPA fallback routing to index.html.
       - key: HOST
         value: 0.0.0.0
       - key: PORT
@@ -42,11 +49,11 @@ services:
       - key: API_V1_PREFIX
         value: /api/v1
       - key: PUBLIC_API_BASE_URL
-        sync: false # Example: https://api.your-domain.com
+        sync: false # Required HTTPS API origin, e.g. https://api.<your-domain>
       - key: FRONTEND_BASE_URL
-        sync: false # Example: https://app.your-domain.com
+        sync: false # Required HTTPS frontend origin, e.g. https://app.<your-domain>
       - key: BACKEND_CORS_ORIGINS
-        sync: false # Explicit JSON array of exact origins, e.g. ["https://app.your-domain.com"]
+        sync: false # Explicit JSON array of exact origins, e.g. ["https://app.<your-domain>"] (never '*')
       - key: TRUSTED_PROXY_IPS
         sync: false # Proxy peer IPs/CIDRs trusted for X-Forwarded-Proto/X-Forwarded-For
 
@@ -64,23 +71,39 @@ services:
       - key: REQUIRE_EMAIL_VERIFICATION
         value: "true" # Cannot be false in production
       - key: AUTH_COOKIE_SAMESITE
-        value: none # Use 'lax' for same-site subdomains, 'none' when frontend & API are cross-site HTTPS
+        value: lax # Preferred for same-site subdomains (use 'none' only if frontend & API are cross-site HTTPS)
       - key: AUTH_COOKIE_SECURE
-        value: "true"
+        value: "true" # Mandatory HTTPS cookies in production (required when AUTH_COOKIE_SAMESITE=none)
       - key: AUTH_COOKIE_DOMAIN
-        sync: false
+        sync: false # Optional shared apex cookie domain for same-site subdomains (e.g. .<your-domain>)
 
       # Neon PostgreSQL Database URL
       - key: DATABASE_URL
         sync: false # postgresql://<user>:<password>@<host>/<dbname>?sslmode=require
 
-      # Transactional Email (Brevo)
+      # Transactional Email (Brevo) & Help/Support Routing
       - key: BREVO_API_KEY
         sync: false
       - key: BREVO_SENDER_EMAIL
         sync: false
       - key: BREVO_SENDER_NAME
         value: "Live Workspace"
+      - key: SUPPORT_EMAIL
+        sync: false # Technical Support recipient email (never hardcoded; set in Render Dashboard)
+
+      # Legal Policies & Acceptance Configuration (Required before prod policy publication)
+      - key: LEGAL_COMPANY_NAME
+        sync: false # Official legal entity name
+      - key: LEGAL_EFFECTIVE_DATE
+        sync: false # ISO date YYYY-MM-DD
+      - key: LEGAL_SUPPORT_EMAIL
+        sync: false # Legal / Terms contact email
+      - key: LEGAL_PRIVACY_EMAIL
+        sync: false # Privacy contact email
+      - key: LEGAL_GOVERNING_LAW
+        sync: false # Optional governing law clause
+      - key: LEGAL_JURISDICTION
+        sync: false # Optional dispute resolution jurisdiction clause
 
       # Google OAuth 2.0 / OpenID Connect
       - key: GOOGLE_CLIENT_ID

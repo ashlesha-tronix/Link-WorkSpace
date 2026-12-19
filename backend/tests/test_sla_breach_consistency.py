@@ -213,3 +213,127 @@ def test_five_way_sla_breach_count_consistency():
         == count_4_dashboard_card
         == count_5_priority_issues
     )
+
+
+@pytest.mark.asyncio
+async def test_dashboard_sla_performance_preserves_lifecycle_fallback_and_scoping():
+    """Verify optimized /dashboard/sla-performance preserves legacy TicketActivity fallback without loading non-lifecycle rows."""
+    import httpx
+    from sqlalchemy import event
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import StaticPool
+
+    from backend.app.core.security import create_access_token
+    from backend.app.database import Base, get_db
+    from backend.app.main import app
+    from backend.app.models import Membership, Organization, Project, ProjectMember, Ticket, TicketActivity, User
+
+    now = datetime.now(timezone.utc)
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        poolclass=StaticPool,
+        connect_args={"check_same_thread": False},
+    )
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_factory = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def override_get_db():
+        async with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    org_id = "org_sla_perf"
+    u_owner = "u_sla_owner"
+    u_nonmember = "u_sla_nonmember"
+    proj_id = "proj_sla_perf"
+    proj_rest = "proj_sla_rest"
+
+    async with session_factory() as db:
+        db.add(Organization(id=org_id, name="SLA Perf Org", slug="sla-perf-org", created_at=now))
+        db.add_all([
+            User(id=u_owner, email="owner@slaperf.io", hashed_password="pw", full_name="SLA Owner", role="owner", is_active=True, email_verified=True, organization_id=org_id, created_at=now),
+            User(id=u_nonmember, email="mem@slaperf.io", hashed_password="pw", full_name="SLA Member", role="member", is_active=True, email_verified=True, organization_id=org_id, created_at=now),
+        ])
+        db.add_all([
+            Membership(user_id=u_owner, organization_id=org_id, role="owner", status="active", joined_at=now),
+            Membership(user_id=u_nonmember, organization_id=org_id, role="member", status="active", joined_at=now),
+        ])
+        db.add_all([
+            Project(id=proj_id, name="Public SLA", key="PSLA", organization_id=org_id, visibility="organization", lead_id=u_owner, created_at=now),
+            Project(id=proj_rest, name="Private SLA", key="RSLA", organization_id=org_id, visibility="restricted", lead_id=u_owner, created_at=now),
+        ])
+        db.add(ProjectMember(project_id=proj_rest, user_id=u_owner, role="owner", created_at=now))
+
+        # 1. Modern resolved ticket with persisted resolved_at + paused time (15m net MTTR)
+        t_persisted = Ticket(
+            id="t_persisted", ticket_number="SLA-1", title="Persisted SLA",
+            project_id=proj_id, reporter_id=u_owner, assignee_id=u_owner,
+            status="resolved", severity="major", ack_status="accepted",
+            created_at=now - timedelta(minutes=30),
+            resolved_at=now - timedelta(minutes=5),
+            deadline=now + timedelta(hours=2),
+            response_deadline=now + timedelta(minutes=30),
+            first_response_at=now - timedelta(minutes=25),
+            total_paused_seconds=600,
+        )
+        # 2. Legacy closed ticket without resolved_at column -> must use TicketActivity 'closed'
+        t_legacy = Ticket(
+            id="t_legacy", ticket_number="SLA-2", title="Legacy SLA",
+            project_id=proj_id, reporter_id=u_owner, assignee_id=u_owner,
+            status="closed", severity="major", ack_status="accepted",
+            created_at=now - timedelta(minutes=20),
+            resolved_at=None,
+            deadline=now + timedelta(hours=2),
+            response_deadline=now + timedelta(minutes=30),
+            first_response_at=now - timedelta(minutes=15),
+            total_paused_seconds=0,
+        )
+        db.add_all([t_persisted, t_legacy])
+        db.add_all([
+            TicketActivity(id="act_closed", ticket_id="t_legacy", actor_id=u_owner, action="closed", created_at=now - timedelta(minutes=5)),
+            TicketActivity(id="act_comment", ticket_id="t_legacy", actor_id=u_owner, action="comment_added", new_value="noise", created_at=now - timedelta(minutes=10)),
+        ])
+        await db.commit()
+
+    sql_statements: List[str] = []
+
+    def _on_before_exec(conn, cursor, statement, parameters, context, executemany):
+        sql_statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _on_before_exec)
+    try:
+        tok_owner = create_access_token(u_owner)
+        tok_non = create_access_token(u_nonmember)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            res = await client.get(
+                "/api/v1/dashboard/sla-performance",
+                headers={"Authorization": f"Bearer {tok_owner}"},
+            )
+            assert res.status_code == 200, res.text
+            data = res.json()
+            assert data["adherence_rate"] == 100.0
+            assert data["resolved_rolling_total"] == 2
+            assert data["average_mttr"] != "—"
+            assert len(data["rolling_days"]) == 7
+
+            # Bounded lifecycle activity filter applied in SQL
+            activity_queries = [s for s in sql_statements if "FROM ticket_activities" in s]
+            assert len(activity_queries) == 1
+            assert "ticket_activities.action IN" in activity_queries[0]
+
+            # Restricted project filter returns safe empty metrics for non-member
+            res_empty = await client.get(
+                f"/api/v1/dashboard/sla-performance?project_id={proj_rest}",
+                headers={"Authorization": f"Bearer {tok_non}"},
+            )
+            assert res_empty.status_code == 200, res_empty.text
+            assert res_empty.json()["resolved_rolling_total"] == 0
+            assert res_empty.json()["adherence_rate"] is None
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _on_before_exec)
+        app.dependency_overrides.clear()
+        await engine.dispose()

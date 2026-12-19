@@ -1,24 +1,20 @@
 """
 Comprehensive Integration & Verification Tests: Organization Onboarding, Backend Phase 1.
-Runs in an isolated temporary schema (test_<random>) on the database server.
-Never touches the public schema. Drops ONLY the temporary test schema upon completion.
+Runs against an isolated in-memory SQLite database; never connects to shared/remote PostgreSQL.
 """
 import asyncio
-import os
-import secrets
-import subprocess
-import sys
 import uuid
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from typing import AsyncGenerator
 
 import pytest
 import httpx
-from sqlalchemy import text, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+from sqlalchemy.pool import StaticPool
 
 from backend.app.main import app
-from backend.app.database import get_db, db_url, engine_kwargs
+from backend.app.database import Base, get_db
 from backend.app.models import (
     User, Organization, Membership, OrganizationJoinCode,
     JoinRequest, Notification, AuditLog
@@ -33,54 +29,26 @@ def _utc_now():
 
 
 async def run_test_suite():
-    schema_name = f"test_{secrets.token_hex(4)}"
-    assert schema_name.startswith("test_"), "Safety assert: schema must start with test_"
-    print(f"Creating isolated test schema: {schema_name}")
+    test_engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        poolclass=StaticPool,
+        connect_args={"check_same_thread": False},
+    )
+    async with test_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
 
-    # Setup isolated schema and clone structure from public
-    setup_engine = create_async_engine(db_url, **engine_kwargs)
-    async with setup_engine.begin() as conn:
-        await conn.execute(text(f'CREATE SCHEMA "{schema_name}"'))
-        res = await conn.execute(
-            text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-        )
-        tables = [row[0] for row in res.fetchall()]
-        for t in tables:
-            await conn.execute(
-                text(f'CREATE TABLE "{schema_name}"."{t}" (LIKE public."{t}" INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES)')
-            )
-        await conn.execute(
-            text(f"INSERT INTO \"{schema_name}\".alembic_version (version_num) VALUES ('015_reconcile_schema_drift')")
-        )
-    await setup_engine.dispose()
+    test_session_maker = async_sessionmaker(
+        bind=test_engine,
+        class_=AsyncSession,
+        autocommit=False,
+        autoflush=False,
+        expire_on_commit=False,
+    )
 
-    test_engine = None
+    orig_require_email_verification = settings.REQUIRE_EMAIL_VERIFICATION
     try:
-        # Run alembic upgrade head targeting this schema
-        res = subprocess.run(
-            [sys.executable, "-m", "alembic", "-x", f"schema={schema_name}", "upgrade", "head"],
-            capture_output=True,
-            text=True,
-        )
-        if res.returncode != 0:
-            raise RuntimeError(f"Alembic migration failed on {schema_name}:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}")
-        print("Alembic upgrade head executed successfully in test schema.")
-
-        # Create session factory bound to this schema
-        engine_kwargs_test = dict(engine_kwargs)
-        engine_kwargs_test["connect_args"] = {"server_settings": {"search_path": schema_name}}
-        test_engine = create_async_engine(db_url, **engine_kwargs_test)
-        test_session_maker = async_sessionmaker(
-            bind=test_engine,
-            class_=AsyncSession,
-            autocommit=False,
-            autoflush=False,
-            expire_on_commit=False,
-        )
-
         async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
             async with test_session_maker() as session:
-                await session.execute(text(f'SET search_path TO "{schema_name}"'))
                 try:
                     yield session
                     await session.commit()
@@ -96,7 +64,6 @@ async def run_test_suite():
             async def create_user(email: str, org_id: str = None, role: str = "member", email_verified: bool = True):
                 uid = f"usr_{uuid.uuid4().hex[:10]}"
                 async with test_session_maker() as session:
-                    await session.execute(text(f'SET search_path TO "{schema_name}"'))
                     u = User(
                         id=uid,
                         email=email,
@@ -321,7 +288,6 @@ async def run_test_suite():
 
             print("--- Scenario 6: Notifications generated for right users ---")
             async with test_session_maker() as session:
-                await session.execute(text(f'SET search_path TO "{schema_name}"'))
                 owner_notifs = await session.execute(
                     select(Notification).where(
                         Notification.user_id == u_no_org_id,
@@ -436,20 +402,19 @@ async def run_test_suite():
             assert "Organization Created" in r_export_csv.text or "organization_created" in r_export_csv.text
             print("Scenario 10 PASSED.")
 
-    finally:
-        app.dependency_overrides.clear()
-        if test_engine is not None:
-            await test_engine.dispose()
+        # Verify fail-closed test isolation blocks direct asyncpg/remote engine targets
+        import asyncpg
+        from sqlalchemy.ext.asyncio import create_async_engine as sa_create_async_engine
 
-        print(f"Dropping temporary isolated test schema: {schema_name}")
-        teardown_engine = create_async_engine(db_url, **engine_kwargs)
-        async with teardown_engine.begin() as conn:
-            assert schema_name.startswith("test_") and len(schema_name) > 5, "Safety check before drop"
-            await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE'))
-            await conn.execute(text("SET search_path TO public"))
-            await conn.execute(text('ALTER ROLE neondb_owner SET search_path TO public, "$user"'))
-        await teardown_engine.dispose()
-        print("Isolated test schema dropped cleanly.")
+        with pytest.raises(RuntimeError, match="Fail-closed test DB guard"):
+            await asyncpg.connect("postgresql://user:pass@ep-remote.neon.tech/neondb")
+        with pytest.raises(RuntimeError, match="Fail-closed test DB guard"):
+            sa_create_async_engine("postgresql+asyncpg://user:pass@ep-remote.neon.tech/neondb")
+
+    finally:
+        settings.REQUIRE_EMAIL_VERIFICATION = orig_require_email_verification
+        app.dependency_overrides.clear()
+        await test_engine.dispose()
 
 
 @pytest.mark.anyio

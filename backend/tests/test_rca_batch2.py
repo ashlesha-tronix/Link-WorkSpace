@@ -1005,9 +1005,11 @@ def test_alembic_024_upgrade_and_downgrade_isolated_sqlite(tmp_path):
 
     env = os.environ.copy()
     env["DATABASE_URL"] = f"sqlite+aiosqlite:///{db_file.as_posix()}"
+    env["SYNC_DATABASE_URL"] = f"sqlite:///{db_file.as_posix()}"
+    env.pop("DATABASE_URL_POOLED", None)
 
     up_res = subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        [sys.executable, "-m", "alembic", "upgrade", "024_rca_version_history"],
         env=env,
         capture_output=True,
         text=True,

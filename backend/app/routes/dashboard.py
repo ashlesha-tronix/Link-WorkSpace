@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect, s
 from pydantic import BaseModel
 from sqlalchemy import select, func, desc, or_, and_, distinct, case, update
 from sqlalchemy.orm import joinedload, noload, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from reportlab.lib import colors
@@ -37,7 +38,7 @@ from reportlab.pdfgen import canvas
 from backend.app.core.config import settings
 from backend.app.database import get_db
 from backend.app.dependencies import get_current_active_user
-from backend.app.models import Project, ProjectMember, Task, Ticket, ProjectActivity, User, Organization, Membership, WorkspaceSetting
+from backend.app.models import Project, ProjectMember, Task, Ticket, TicketActivity, ProjectActivity, User, Organization, Membership, WorkspaceSetting
 from backend.app.enums import OPEN_TICKET_STATUSES
 from backend.app.services.sla import (
     calculate_working_seconds_between,
@@ -691,11 +692,35 @@ async def get_sla_performance(
         organization_id=org_id,
         allow_org_admin=False,
     )
+    if not accessible_project_ids or (eff_project_id and eff_project_id not in accessible_project_ids):
+        empty_rolling = [
+            RollingDay(
+                day="Today" if i == 0 else (now - timedelta(days=i)).date().strftime("%a"),
+                count=0,
+                height="5%",
+            )
+            for i in range(6, -1, -1)
+        ]
+        return SlaPerformance(
+            adherence_rate=None,
+            adherence_delta=None,
+            average_mttr="—",
+            mttr_delta=None,
+            resolved_rolling_total=0,
+            rolling_days=empty_rolling,
+        )
 
     tickets_q = (
         select(Ticket)
         .options(
-            selectinload(Ticket.activities),
+            noload(Ticket.assignee),
+            noload(Ticket.reporter),
+            noload(Ticket.assigner),
+            noload(Ticket.task),
+            noload(Ticket.comments),
+            noload(Ticket.attachments),
+            noload(Ticket.handoffs),
+            noload(Ticket.activities),
             selectinload(Ticket.project).selectinload(Project.sla_policy),
         )
         .join(Ticket.project)
@@ -716,6 +741,28 @@ async def get_sla_performance(
 
     res = await db.execute(tickets_q)
     tickets = res.scalars().all()
+
+    # Load only SLA-relevant lifecycle activities for tickets that may require activity fallback
+    lifecycle_actions = ("placed_on_hold", "resumed", "closed", "status_changed", "reopened")
+    fallback_ticket_ids = [
+        t.id
+        for t in tickets
+        if (t.resolved_at is None and (t.status or "").lower() in ("resolved", "closed"))
+        or (t.paused_at is None and (t.status or "").lower() == "on_hold")
+        or (t.total_paused_seconds is None or t.total_paused_seconds == 0)
+    ]
+    acts_by_ticket: Dict[str, List[TicketActivity]] = defaultdict(list)
+    if fallback_ticket_ids:
+        act_res = await db.execute(
+            select(TicketActivity).where(
+                TicketActivity.ticket_id.in_(fallback_ticket_ids),
+                TicketActivity.action.in_(lifecycle_actions),
+            )
+        )
+        for act_row in act_res.scalars().all():
+            acts_by_ticket[act_row.ticket_id].append(act_row)
+    for t in tickets:
+        set_committed_value(t, "activities", acts_by_ticket.get(t.id, []))
 
     ws_res = await db.execute(
         select(WorkspaceSetting).where(WorkspaceSetting.organization_id == org_id)

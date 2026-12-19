@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, patch, MagicMock
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
+from backend.app.core.config import settings
 from backend.app.dependencies import get_current_active_user, get_db
 from backend.app.models import User, Membership
 from backend.app.enums import PresenceStatus, AccountState
@@ -30,7 +31,8 @@ def test_client():
     return client
 
 
-def test_list_team_members_route_shape_and_validation(test_client):
+def test_list_team_members_route_shape_and_validation(test_client, monkeypatch):
+    monkeypatch.setattr(settings, "PUBLIC_API_BASE_URL", None)
     now = datetime.now(timezone.utc)
     org_id = "org_test_members_validation"
 
@@ -260,6 +262,13 @@ def test_list_team_members_route_shape_and_validation(test_client):
             away_list = resp_away.json()
             assert len(away_list) == 1
             assert away_list[0]["id"] == "usr_active_away"
+
+            # 11. Preserve production absolute avatar URL behavior when PUBLIC_API_BASE_URL is configured
+            monkeypatch.setattr(settings, "PUBLIC_API_BASE_URL", "https://api.example.test")
+            resp_abs = test_client.get("/api/v1/users")
+            assert resp_abs.status_code == 200
+            abs_charlie = next(m for m in resp_abs.json() if m["id"] == "usr_active_offline")
+            assert abs_charlie["avatar_url"] == "https://api.example.test/api/v1/users/usr_active_offline/avatar"
 
     finally:
         app.dependency_overrides.clear()

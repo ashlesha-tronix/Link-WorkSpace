@@ -981,8 +981,10 @@ def test_alembic_025_upgrade_backfill_and_downgrade_isolated_sqlite(tmp_path):
 
     env = os.environ.copy()
     env["DATABASE_URL"] = f"sqlite+aiosqlite:///{db_file.as_posix()}"
+    env["SYNC_DATABASE_URL"] = f"sqlite:///{db_file.as_posix()}"
+    env.pop("DATABASE_URL_POOLED", None)
 
-    up = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], env=env, capture_output=True, text=True)
+    up = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "025_sla_lifecycle_columns"], env=env, capture_output=True, text=True)
     assert up.returncode == 0, f"Alembic upgrade failed: {up.stderr}"
 
     conn = sqlite3.connect(str(db_file))
