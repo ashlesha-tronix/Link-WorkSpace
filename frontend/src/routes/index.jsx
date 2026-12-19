@@ -41,6 +41,7 @@ import {
   GoogleCallbackPage,
   AcceptInvitationPage,
 } from '../modules/auth';
+import { LegalPolicyPage, LegalAcceptancePage } from '../modules/legal';
 import {
   OnboardingChoicePage,
   CreateOrgPage,
@@ -109,6 +110,22 @@ export const AppRoutes = () => {
     <Routes>
       {/* Public Landing Page */}
       <Route path="/" element={<LandingPage />} />
+
+      {/* Public Legal Policies (Accessible without authentication or org membership) */}
+      <Route path="/terms" element={<LegalPolicyPage policyType="terms" />} />
+      <Route path="/privacy" element={<LegalPolicyPage policyType="privacy" />} />
+
+      {/* Legal Acceptance Gate for Authenticated Users */}
+      <Route
+        path="/legal/accept"
+        element={
+          <ProtectedRoute>
+            <OnboardingLayout />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<LegalAcceptancePage />} />
+      </Route>
 
       {/* Authentication Shell (Screens 4-9) */}
       <Route path="/auth" element={<AuthLayout />}>

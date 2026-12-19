@@ -53,6 +53,13 @@ from backend.app.services.auth_sessions import (
 )
 from backend.app.middleware.csrf import is_trusted_origin
 from backend.app.services.membership_auth import resolve_user_membership_context
+from backend.app.services.legal_service import (
+    LegalAcceptanceValidationError,
+    get_active_legal_policies,
+    get_user_legal_status,
+    persist_policy_acceptances,
+    validate_policy_acceptance_submission,
+)
 from backend.app.utils.address_builder import generate_org_logo_signed_url
 from backend.app.utils.email_validation import TrimmedEmailStr, normalize_email_for_lookup
 from backend.app.utils.user_prefs import extract_user_bio, extract_user_appearance
@@ -208,6 +215,8 @@ async def build_user_auth_response(user: User, db: AsyncSession) -> UserRead:
                 industry_other=getattr(org, "industry_other", None),
             )
 
+    legal_status = await get_user_legal_status(user.id, db, settings)
+
     return UserRead(
         id=user.id,
         email=user.email,
@@ -231,6 +240,9 @@ async def build_user_auth_response(user: User, db: AsyncSession) -> UserRead:
         organization_required=org_required,
         membership_status=auth_ctx.membership_status,
         access_revoked_reason=None if auth_ctx.authorized else auth_ctx.reason_code,
+        legal_acceptance_required=bool(legal_status.get("requires_acceptance")),
+        legal_policies_published=bool(legal_status.get("policies_published")),
+        legal_acceptance_reason=legal_status.get("reason"),
         memberships=user_memberships,
         created_at=user.created_at,
         organization_summary=org_summary,
@@ -278,6 +290,23 @@ async def register(user_in: UserCreate, db: AsyncSession = Depends(get_db)):
             },
         )
 
+    try:
+        accepted_policies = await validate_policy_acceptance_submission(
+            db,
+            accept_terms=user_in.accept_terms,
+            acknowledge_privacy=user_in.acknowledge_privacy,
+            terms_version=user_in.terms_version,
+            privacy_version=user_in.privacy_version,
+            terms_policy_id=user_in.terms_policy_id,
+            privacy_policy_id=user_in.privacy_policy_id,
+            cfg_settings=settings,
+        )
+    except LegalAcceptanceValidationError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message, **exc.extra},
+        )
+
     now = datetime.now(timezone.utc)
     new_user = User(
         id=f"usr_{uuid.uuid4().hex[:8]}",
@@ -296,6 +325,17 @@ async def register(user_in: UserCreate, db: AsyncSession = Depends(get_db)):
     )
     try:
         db.add(new_user)
+        await db.flush()
+        if accepted_policies is not None:
+            terms_pol, privacy_pol = accepted_policies
+            await persist_policy_acceptances(
+                db,
+                user_id=new_user.id,
+                terms_policy=terms_pol,
+                privacy_policy=privacy_pol,
+                acceptance_source="registration",
+                commit=False,
+            )
         await db.commit()
         await db.refresh(new_user)
     except IntegrityError as exc:
@@ -1102,6 +1142,12 @@ _MAX_LINK_PASSWORD_ATTEMPTS = 5
 class GoogleAuthStartRequest(BaseModel):
     intent: str = "login"
     redirect: Optional[str] = None
+    accept_terms: bool = False
+    acknowledge_privacy: bool = False
+    terms_version: Optional[str] = None
+    privacy_version: Optional[str] = None
+    terms_policy_id: Optional[str] = None
+    privacy_policy_id: Optional[str] = None
 
     @field_validator("intent")
     @classmethod
@@ -1173,6 +1219,8 @@ async def _start_google_oauth_flow(
     purpose: str,
     target_user_id: Optional[str] = None,
     post_auth_redirect: Optional[str] = None,
+    accepted_terms_policy_id: Optional[str] = None,
+    accepted_privacy_policy_id: Optional[str] = None,
 ) -> dict:
     cfg = validate_google_oauth_config()
     if not cfg.enabled or not cfg.redirect_uri:
@@ -1199,6 +1247,8 @@ async def _start_google_oauth_flow(
         purpose=purpose,
         target_user_id=target_user_id,
         post_auth_redirect=sanitize_post_auth_redirect(post_auth_redirect),
+        accepted_terms_policy_id=accepted_terms_policy_id,
+        accepted_privacy_policy_id=accepted_privacy_policy_id,
         expires_at=now + timedelta(seconds=_OAUTH_STATE_TTL_SECONDS),
         created_at=now,
     )
@@ -1240,11 +1290,36 @@ async def start_google_oauth(
     db: AsyncSession = Depends(get_db),
 ):
     """Initialize state/nonce/PKCE-protected Google Sign-In or Sign-Up flow."""
+    accepted_terms_id: Optional[str] = None
+    accepted_privacy_id: Optional[str] = None
+    if payload.intent == "register":
+        try:
+            validated_policies = await validate_policy_acceptance_submission(
+                db,
+                accept_terms=payload.accept_terms,
+                acknowledge_privacy=payload.acknowledge_privacy,
+                terms_version=payload.terms_version,
+                privacy_version=payload.privacy_version,
+                terms_policy_id=payload.terms_policy_id,
+                privacy_policy_id=payload.privacy_policy_id,
+                cfg_settings=settings,
+            )
+            if validated_policies is not None:
+                accepted_terms_id = validated_policies[0].id
+                accepted_privacy_id = validated_policies[1].id
+        except LegalAcceptanceValidationError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message, **exc.extra},
+            )
+
     return await _start_google_oauth_flow(
         response=response,
         db=db,
         purpose=payload.intent,
         post_auth_redirect=payload.redirect,
+        accepted_terms_policy_id=accepted_terms_id,
+        accepted_privacy_policy_id=accepted_privacy_id,
     )
 
 
@@ -1462,6 +1537,8 @@ async def google_oauth_callback(
             post_auth_redirect=post_auth_redirect,
             pending_google_sub=identity.sub,
             pending_google_email=identity.email,
+            accepted_terms_policy_id=state_row.accepted_terms_policy_id,
+            accepted_privacy_policy_id=state_row.accepted_privacy_policy_id,
             expires_at=now + timedelta(seconds=_GOOGLE_LINK_TTL_SECONDS),
             created_at=now,
         )
@@ -1488,6 +1565,12 @@ async def google_oauth_callback(
         )
         return resp
     else:
+        active_legal = await get_active_legal_policies(db)
+        active_terms = active_legal["terms"]
+        active_privacy = active_legal["privacy"]
+        if settings.is_production and (not active_terms or not active_privacy):
+            return error_redirect("legal_policies_unavailable", post_auth_redirect)
+
         # Brand new passwordless Google user (never auto-grants organization or project membership)
         user = User(
             id=f"usr_{uuid.uuid4().hex[:8]}",
@@ -1507,6 +1590,21 @@ async def google_oauth_callback(
         )
         try:
             db.add(user)
+            await db.flush()
+            if (
+                active_terms is not None
+                and active_privacy is not None
+                and state_row.accepted_terms_policy_id == active_terms.id
+                and state_row.accepted_privacy_policy_id == active_privacy.id
+            ):
+                await persist_policy_acceptances(
+                    db,
+                    user_id=user.id,
+                    terms_policy=active_terms,
+                    privacy_policy=active_privacy,
+                    acceptance_source="google_signup",
+                    commit=False,
+                )
             await db.commit()
             await db.refresh(user)
         except IntegrityError as exc:
@@ -1701,6 +1799,24 @@ async def confirm_google_account_link(
     user.google_linked_at = now
     user.email_verified = True
     user.auth_provider = "linked"
+    if link_row.accepted_terms_policy_id and link_row.accepted_privacy_policy_id:
+        active_legal = await get_active_legal_policies(db)
+        active_terms = active_legal["terms"]
+        active_privacy = active_legal["privacy"]
+        if (
+            active_terms is not None
+            and active_privacy is not None
+            and link_row.accepted_terms_policy_id == active_terms.id
+            and link_row.accepted_privacy_policy_id == active_privacy.id
+        ):
+            await persist_policy_acceptances(
+                db,
+                user_id=user.id,
+                terms_policy=active_terms,
+                privacy_policy=active_privacy,
+                acceptance_source="google_link",
+                commit=False,
+            )
     try:
         await db.commit()
     except IntegrityError as exc:

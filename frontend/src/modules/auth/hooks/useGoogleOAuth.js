@@ -34,12 +34,13 @@ export function useGoogleOAuth({ intent = 'login', safeRedirect = null, onError 
     };
   }, []);
 
-  const handleGoogleAuth = useCallback(async () => {
+  const handleGoogleAuth = useCallback(async (extraPayload = {}) => {
     setIsGoogleLoading(true);
     try {
       const data = await authService.startGoogleAuth({
         intent,
         redirect: safeRedirect,
+        ...(extraPayload && typeof extraPayload === 'object' ? extraPayload : {}),
       });
       if (data?.authorization_url) {
         window.location.assign(data.authorization_url);
@@ -55,7 +56,7 @@ export function useGoogleOAuth({ intent = 'login', safeRedirect = null, onError 
         }
         msg = getApiErrorMessage(err, 'Google Sign-In is currently unavailable.');
       }
-      onError?.(msg);
+      onError?.(msg, err);
       setIsGoogleLoading(false);
     }
   }, [intent, safeRedirect, onError]);

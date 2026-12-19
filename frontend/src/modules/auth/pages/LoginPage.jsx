@@ -109,13 +109,18 @@ export const LoginPage = () => {
       });
       const refreshedUser = await refreshUser({ force: true });
       toast.success('Signed in successfully.');
-      if (safeRedirect) {
-        navigate(safeRedirect, { replace: true });
-      } else if (refreshedUser && !refreshedUser.organization_required) {
-        const destination = location.state?.from?.pathname || '/workspace/dashboard';
-        navigate(destination, { replace: true });
+      const fromTarget = location.state?.from?.pathname
+        ? `${location.state.from.pathname}${location.state.from.search || ''}`
+        : '';
+      const destination =
+        safeRedirect ||
+        (refreshedUser && !refreshedUser.organization_required
+          ? fromTarget || '/workspace/dashboard'
+          : '/onboarding');
+      if (refreshedUser?.legal_acceptance_required && !destination.startsWith('/legal/accept')) {
+        navigate(`/legal/accept?redirect=${encodeURIComponent(destination)}`, { replace: true });
       } else {
-        navigate('/onboarding', { replace: true });
+        navigate(destination, { replace: true });
       }
     } catch (err) {
       // Security requirement: Error messages stay generic for credential failures and never reveal account existence
@@ -507,9 +512,17 @@ export const LoginPage = () => {
         </section>
       </main>
 
-      {/* ── Footer with dynamically computed year ── */}
-      <footer className="w-full max-w-full py-1.5 sm:py-2 text-center text-xs text-text-muted relative z-10 flex-shrink-0" data-purpose="app-footer">
-        <p>© {new Date().getFullYear()} Live Workspace. All rights reserved.</p>
+      {/* ── Footer with dynamically computed year and legal policy links ── */}
+      <footer className="w-full max-w-full py-1.5 sm:py-2 text-center text-xs text-text-muted relative z-10 flex-shrink-0 space-x-3" data-purpose="app-footer">
+        <span>© {new Date().getFullYear()} Live Workspace. All rights reserved.</span>
+        <span>•</span>
+        <Link to="/terms" className="hover:text-btn-primary transition-colors">
+          Terms &amp; Conditions
+        </Link>
+        <span>•</span>
+        <Link to="/privacy" className="hover:text-btn-primary transition-colors">
+          Privacy Policy
+        </Link>
       </footer>
     </div>
   );

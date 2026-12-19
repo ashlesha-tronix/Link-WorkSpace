@@ -24,6 +24,7 @@ from backend.app.database import get_db
 from backend.app.dependencies import get_current_active_user, get_current_user_id, require_roles, oauth2_scheme
 from backend.app.core.security import decode_jwt_token, verify_password, get_password_hash, generate_opaque_token, hash_token_sha256
 from backend.app.services.auth_sessions import clear_auth_cookies, is_auth_session_active, revoke_all_user_sessions
+from backend.app.services.legal_service import get_user_legal_status
 from backend.app.services.email_service import email_service, validate_brevo_config
 from backend.app.services.email_templates import render_invitation_email
 from backend.app.services.storage_service import (
@@ -656,6 +657,28 @@ async def get_user_avatar_file(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Authentication or valid signature required to access avatar",
                 headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        legal_status = await get_user_legal_status(caller.id, db, settings)
+        if settings.is_production and legal_status.get("production_blocked"):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "code": "legal_policies_unavailable",
+                    "message": "Published legal policies are required before accessing Live Workspace in production.",
+                },
+            )
+        if legal_status.get("requires_acceptance"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "legal_acceptance_required",
+                    "reason": legal_status.get("reason") or "acceptance_required",
+                    "message": "You must accept the active Terms & Conditions and acknowledge the Privacy Policy before continuing.",
+                    "missing_policies": legal_status.get("missing_policies", []),
+                    "terms_version": (legal_status.get("terms") or {}).get("version"),
+                    "privacy_version": (legal_status.get("privacy") or {}).get("version"),
+                },
             )
 
         if caller.id == user_id:

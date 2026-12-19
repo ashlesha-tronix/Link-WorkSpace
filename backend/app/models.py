@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
-from sqlalchemy import CheckConstraint, String, Text, Boolean, Integer, DateTime, ForeignKey, Index, text, UniqueConstraint, JSON, func
+from sqlalchemy import CheckConstraint, String, Text, Boolean, Integer, Date, DateTime, ForeignKey, Index, text, UniqueConstraint, JSON, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship, synonym
 from backend.app.database import Base
 
@@ -1051,9 +1051,71 @@ class OAuthLoginState(Base):
     post_auth_redirect: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     pending_google_sub: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     pending_google_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    accepted_terms_policy_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    accepted_privacy_policy_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     consumed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class LegalPolicy(Base):
+    __tablename__ = "legal_policies"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    policy_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    version: Mapped[str] = mapped_column(String(32), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    effective_date: Mapped[datetime] = mapped_column(Date, nullable=False)
+    company_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    governing_law: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    jurisdiction: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    contact_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_snapshot: Mapped[str] = mapped_column(Text, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
+    requires_reacceptance: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"), nullable=False)
+    approved_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    approval_reference: Mapped[str] = mapped_column(String(255), nullable=False)
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("policy_type", "version", name="uq_legal_policies_type_version"),
+        CheckConstraint("policy_type IN ('terms', 'privacy')", name="ck_legal_policies_type"),
+        Index("ix_legal_policies_type_active", "policy_type", "is_active"),
+        Index(
+            "uq_legal_policies_active_type",
+            "policy_type",
+            unique=True,
+            postgresql_where=text("is_active = true"),
+            sqlite_where=text("is_active = 1"),
+        ),
+    )
+
+
+class UserPolicyAcceptance(Base):
+    __tablename__ = "user_policy_acceptances"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    policy_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("legal_policies.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    policy_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    acceptance_source: Mapped[str] = mapped_column(String(64), nullable=False)
+    accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    user: Mapped["User"] = relationship("User")
+    policy: Mapped["LegalPolicy"] = relationship("LegalPolicy")
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "policy_id", name="uq_user_policy_acceptances_user_policy"),
+        CheckConstraint("policy_type IN ('terms', 'privacy')", name="ck_user_policy_acceptances_type"),
+        Index("ix_user_policy_acceptances_user_type", "user_id", "policy_type"),
+    )
 
 

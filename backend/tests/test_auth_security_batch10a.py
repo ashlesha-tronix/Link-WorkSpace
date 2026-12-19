@@ -578,6 +578,7 @@ async def test_security_headers_hsts_and_websocket_orm_context(sec10a_env, monke
         assert "strict-transport-security" in {k.lower() for k in r_prod.headers.keys()}
 
     # 2. WebSocket auth rejects non-access token and does not leave ORM object dirty
+    monkeypatch.setattr(settings, "ENVIRONMENT", "testing")
     session_factory = sec10a_env["session_factory"]
     async with session_factory() as db:
         ws_bad = FakeWebSocket()

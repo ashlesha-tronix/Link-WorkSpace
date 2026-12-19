@@ -1,6 +1,8 @@
+from datetime import date
 import re
 from typing import List, Optional, Union
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from email_validator import EmailNotValidError, validate_email as _validate_email_addr
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -55,6 +57,14 @@ class Settings(BaseSettings):
 
     # Organization Onboarding
     REQUIRE_EMAIL_VERIFICATION: bool = True
+
+    # Legal Policies & User Acceptance (ENH-002)
+    LEGAL_COMPANY_NAME: Optional[str] = None
+    LEGAL_EFFECTIVE_DATE: Optional[str] = None
+    LEGAL_GOVERNING_LAW: Optional[str] = None
+    LEGAL_JURISDICTION: Optional[str] = None
+    LEGAL_SUPPORT_EMAIL: Optional[str] = None
+    LEGAL_PRIVACY_EMAIL: Optional[str] = None
 
     # Database (Neon PostgreSQL / Hosted PostgreSQL)
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/live_workspace"
@@ -123,7 +133,22 @@ class Settings(BaseSettings):
         cleaned = str(v).strip().strip('"').strip("'").rstrip("/")
         return cleaned if cleaned else None
 
-    @field_validator("BREVO_API_KEY", "BREVO_SENDER_EMAIL", "SUPPORT_EMAIL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", mode="before")
+    @field_validator(
+        "BREVO_API_KEY",
+        "BREVO_SENDER_EMAIL",
+        "SUPPORT_EMAIL",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "LEGAL_COMPANY_NAME",
+        "LEGAL_EFFECTIVE_DATE",
+        "LEGAL_GOVERNING_LAW",
+        "LEGAL_JURISDICTION",
+        "LEGAL_SUPPORT_EMAIL",
+        "LEGAL_PRIVACY_EMAIL",
+        mode="before",
+    )
     @classmethod
     def strip_optional_brevo_str(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
@@ -319,6 +344,21 @@ class Settings(BaseSettings):
             self.BREVO_MAX_RETRIES = 0
         elif self.BREVO_MAX_RETRIES > 2:
             self.BREVO_MAX_RETRIES = 2
+
+        if self.LEGAL_EFFECTIVE_DATE:
+            try:
+                date.fromisoformat(self.LEGAL_EFFECTIVE_DATE)
+            except ValueError as exc:
+                raise ValueError("LEGAL_EFFECTIVE_DATE must be a valid ISO date in YYYY-MM-DD format.") from exc
+
+        for legal_email_field in ("LEGAL_SUPPORT_EMAIL", "LEGAL_PRIVACY_EMAIL"):
+            legal_email_val = getattr(self, legal_email_field, None)
+            if legal_email_val:
+                try:
+                    info = _validate_email_addr(legal_email_val, check_deliverability=False)
+                    setattr(self, legal_email_field, info.normalized.lower())
+                except EmailNotValidError as exc:
+                    raise ValueError(f"{legal_email_field} must be a valid email address.") from exc
 
         if self.is_production and self.DEBUG:
             raise ValueError(

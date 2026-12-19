@@ -105,7 +105,6 @@ const useActiveSection = (sectionIds, initialSection = 'features') => {
 
 export const LandingPage = () => {
   const [countdown, setCountdown] = useState(42 * 60 + 18); // 42m 18s
-  const [legalModal, setLegalModal] = useState(null); // 'terms' | 'privacy' | null
 
   // User authentication & avatar state
   const [currentUser, setCurrentUser] = useState(null);
@@ -448,7 +447,7 @@ export const LandingPage = () => {
                   <span className="text-border-subtle mx-1">•</span>
                   <span>14-day full enterprise trial</span>
                   <span className="text-border-subtle mx-1">•</span>
-                  <span>SOC2 Type II Certified</span>
+                  <span>Role-based tenant isolation</span>
                 </div>
               </div>
 
@@ -850,7 +849,7 @@ export const LandingPage = () => {
                     <div className="flex items-center gap-2 mb-2">
                       <h3 className="font-headline-md text-headline-md text-text-primary">Analytics & Audit</h3>
                       <span className="px-2 py-0.5 rounded-full bg-status-resolved/15 text-status-resolved font-label-sm text-[11px] font-semibold">
-                        SOC2 Ready
+                        Audit-Ready
                       </span>
                     </div>
                     <p className="font-body-md text-body-md text-text-secondary leading-relaxed mb-4">
@@ -1131,9 +1130,9 @@ export const LandingPage = () => {
                   <div className="w-10 h-10 rounded-lg bg-btn-primary/10 text-btn-primary flex items-center justify-center">
                     <span className="material-symbols-outlined text-[22px]">shield</span>
                   </div>
-                  <h4 className="font-headline-sm text-headline-sm text-text-primary font-bold">SOC2 & ISO 27001</h4>
+                  <h4 className="font-headline-sm text-headline-sm text-text-primary font-bold">Audit &amp; Access Controls</h4>
                   <p className="font-body-sm text-body-sm text-text-secondary">
-                    Audited compliance controls guaranteeing data integrity and tenant isolation.
+                    Server-enforced permissions and immutable activity logs supporting data integrity and tenant isolation.
                   </p>
                 </div>
 
@@ -1238,7 +1237,7 @@ export const LandingPage = () => {
                   )}
                 </div>
                 <p className="font-body-sm text-body-sm text-text-muted pt-2">
-                  Instant onboarding in 3 minutes • SOC2 compliant • Unlimited user invites on trial
+                  Instant onboarding in 3 minutes • Role-based access control • Team collaboration
                 </p>
               </div>
             </div>
@@ -1300,77 +1299,20 @@ export const LandingPage = () => {
                 <p className="font-label-md text-label-md text-text-primary font-bold uppercase mb-3">Company</p>
                 <ul className="space-y-2 font-body-sm text-body-sm text-text-secondary">
                   <li><a href="#about" onClick={(e) => handleNavClick(e, 'about')} className="hover:text-primary transition-colors">About</a></li>
-                  <li><a href="mailto:careers@tronix365.cloud?subject=Engineering%20Careers%20Application" className="hover:text-primary transition-colors">Careers</a></li>
-                  <li><button type="button" onClick={() => setLegalModal('privacy')} className="hover:text-primary transition-colors text-left cursor-pointer">Privacy Policy</button></li>
-                  <li><button type="button" onClick={() => setLegalModal('terms')} className="hover:text-primary transition-colors text-left cursor-pointer">Terms of Service</button></li>
+                  <li><Link to="/privacy" className="hover:text-primary transition-colors">Privacy Policy</Link></li>
+                  <li><Link to="/terms" className="hover:text-primary transition-colors">Terms &amp; Conditions</Link></li>
                 </ul>
               </div>
             </div>
             <div className="max-w-7xl mx-auto pt-8 border-t border-border-subtle flex flex-col sm:flex-row items-center justify-between text-text-muted font-body-sm text-body-sm gap-4">
-              <p>© 2026 Live Workspace / Tronix365 Cloud. All rights reserved.</p>
+              <p>© {new Date().getFullYear()} Live Workspace. All rights reserved.</p>
               <div className="flex items-center gap-6">
-                <span>SOC2 Type II</span>
-                <span>ISO 27001</span>
-                <span>GDPR Compliant</span>
+                <Link to="/terms" className="hover:text-primary transition-colors">Terms &amp; Conditions</Link>
+                <Link to="/privacy" className="hover:text-primary transition-colors">Privacy Policy</Link>
               </div>
             </div>
           </footer>
         </div>
-
-      {/* Interactive Terms & Privacy Modal */}
-      {legalModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="w-full max-w-2xl bg-surface-card rounded-2xl shadow-2xl border border-border-subtle overflow-hidden flex flex-col max-h-[85vh]">
-            <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-surface-container/50">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-btn-primary/10 text-btn-primary flex items-center justify-center">
-                  <span className="material-symbols-outlined text-[20px]">
-                    {legalModal === 'terms' ? 'gavel' : 'policy'}
-                  </span>
-                </div>
-                <h3 className="text-base font-bold text-text-primary font-['Plus_Jakarta_Sans']">
-                  {legalModal === 'terms' ? 'Terms of Service' : 'Privacy & Security Policy'}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setLegalModal(null)}
-                className="w-8 h-8 rounded-lg hover:bg-canvas-lavender text-text-muted hover:text-text-primary flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
-            </div>
-            <div className="p-6 overflow-y-auto space-y-4 text-xs text-text-secondary leading-relaxed">
-              {legalModal === 'terms' ? (
-                <>
-                  <p className="font-semibold text-text-primary">Last Updated: March 2026 • Live Workspace Enterprise SLA Agreement</p>
-                  <p>1. By accessing or using the Live Workspace platform operated by Tronix365 Cloud, you agree to comply with and be bound by these enterprise Terms of Service.</p>
-                  <p>2. Authorized users are granted role-based access to workspace resources including projects, task boards, defect tickets, SLA timers, and team discussions in accordance with their designated role level.</p>
-                  <p>3. Enterprise organizations retain complete ownership and intellectual property rights over all uploaded attachments, tickets, post-mortem RCA documentation, and operational telemetry stored in Neon PostgreSQL.</p>
-                  <p>4. Availability guarantees and service level agreements (SLAs) are enforced pursuant to your subscription plan. Contractual dual-timer tracking operates 24/7 with multi-region compute failover.</p>
-                </>
-              ) : (
-                <>
-                  <p className="font-semibold text-text-primary">Last Updated: March 2026 • Live Workspace Privacy & Data Governance</p>
-                  <p>1. Tronix365 Cloud prioritizes the confidentiality, integrity, and availability of your engineering data across all services.</p>
-                  <p>2. All network transmissions are strictly encrypted via TLS 1.3 with Perfect Forward Secrecy. Data at rest is encrypted utilizing AES-256 keys on Neon Cloud PostgreSQL.</p>
-                  <p>3. Authentication utilizes tamper-resistant cryptographic JWT tokens with short-lived access periods and rotating refresh tokens.</p>
-                  <p>4. We do not sell, rent, or monetize your project records, code metadata, or team communications to any third parties.</p>
-                </>
-              )}
-            </div>
-            <div className="px-6 py-3 bg-surface-container/40 border-t border-border-subtle flex justify-end">
-              <button
-                type="button"
-                onClick={() => setLegalModal(null)}
-                className="px-5 py-2 rounded-lg bg-btn-primary hover:bg-primary-hover text-on-primary font-semibold text-xs transition-colors cursor-pointer"
-              >
-                I Understand
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
       </main>
     </div>
   );

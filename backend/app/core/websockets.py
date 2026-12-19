@@ -15,6 +15,7 @@ from backend.app.database import get_db
 from backend.app.models import Membership, Organization, User
 from backend.app.enums import PresenceStatus
 from backend.app.services.auth_sessions import is_auth_session_active
+from backend.app.services.legal_service import get_user_legal_status
 from backend.app.services.membership_auth import normalize_org_role, resolve_user_membership_context
 
 logger = logging.getLogger(__name__)
@@ -353,6 +354,15 @@ async def authenticate_ws(
     if not await is_auth_session_active(db, str(session_id), user.id):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Session expired or revoked")
         return None
+
+    legal_status = await get_user_legal_status(user.id, db, settings)
+    if legal_status.get("production_blocked") or legal_status.get("requires_acceptance"):
+        await websocket.close(
+            code=status.WS_1008_POLICY_VIOLATION,
+            reason="legal_acceptance_required",
+        )
+        return None
+
     ws_manager._socket_sessions[websocket] = (str(session_id), current_tv, parsed_exp)
 
     target_org_id: Optional[str] = None
@@ -487,6 +497,15 @@ async def revalidate_ws_membership(
                 user_id=user_id,
                 workspace_id=workspace_id,
                 reason=auth_ctx.reason_code or "membership_suspended",
+            )
+            return False
+
+        legal_status = await get_user_legal_status(user_id, ws_db, settings)
+        if legal_status.get("production_blocked") or legal_status.get("requires_acceptance"):
+            await ws_manager.revoke_user_workspace_sessions(
+                user_id=user_id,
+                workspace_id=workspace_id,
+                reason="legal_acceptance_required",
             )
             return False
     return True

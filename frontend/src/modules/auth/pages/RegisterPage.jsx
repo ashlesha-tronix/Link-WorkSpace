@@ -1,7 +1,8 @@
-import React, { useState, useId, useCallback } from 'react';
+import React, { useState, useId, useCallback, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Lock, Mail, User, Eye, EyeOff, AlertCircle, ArrowRight, CheckCircle2, RotateCw, Zap, Ticket, Users, ShieldCheck, BarChart3 } from 'lucide-react';
 import { authService } from '../../../services/api';
+import { legalService } from '../../../services/legalService';
 import AuthBrandShowcase from '../components/AuthBrandShowcase';
 import SocialAuthButtons from '../components/SocialAuthButtons';
 import AppLogo from '../components/AppLogo';
@@ -44,7 +45,13 @@ export const RegisterPage = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [agreeTerms, setAgreeTerms] = useState(false);
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [acknowledgePrivacy, setAcknowledgePrivacy] = useState(false);
+  const [activePolicies, setActivePolicies] = useState({
+    published: false,
+    terms: null,
+    privacy: null,
+  });
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [confirmTouched, setConfirmTouched] = useState(false);
@@ -61,17 +68,46 @@ export const RegisterPage = () => {
     password: '',
     confirmPassword: '',
     terms: '',
+    privacy: '',
   });
+
+  const loadActivePolicies = useCallback(async () => {
+    try {
+      const data = await legalService.getActivePolicies();
+      if (data && typeof data === 'object') {
+        setActivePolicies({
+          published: Boolean(data.published),
+          terms: data.terms || null,
+          privacy: data.privacy || null,
+        });
+      }
+    } catch {
+      // Safe no-op: registration continues gracefully if policies endpoint is unavailable
+    }
+  }, []);
+
+  useEffect(() => {
+    loadActivePolicies();
+  }, [loadActivePolicies]);
 
   // Calculate password strength live
   const passwordStrength = calculatePasswordStrength(password);
   const passwordsMatch = Boolean(password && confirmPassword && password === confirmPassword);
   const emailTypoSuggestion = getEmailTypoSuggestion(email);
 
-  const handleGoogleError = useCallback((msg) => {
-    setGenericError(msg);
-    setIsNetworkError(false);
-  }, []);
+  const handleGoogleError = useCallback(
+    (msg, err) => {
+      const detailCode = err?.response?.data?.detail?.code || err?.errorCode;
+      if (detailCode === 'stale_legal_policy_version') {
+        setAcceptTerms(false);
+        setAcknowledgePrivacy(false);
+        loadActivePolicies();
+      }
+      setGenericError(msg);
+      setIsNetworkError(false);
+    },
+    [loadActivePolicies]
+  );
 
   const {
     googleAvailable,
@@ -83,6 +119,27 @@ export const RegisterPage = () => {
     safeRedirect,
     onError: handleGoogleError,
   });
+
+  const handleGoogleSignup = useCallback(() => {
+    setGenericError('');
+    setIsNetworkError(false);
+    if (!acceptTerms || !acknowledgePrivacy) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        terms: !acceptTerms ? AUTH_TEXT.termsRequiredError : prev.terms,
+        privacy: !acknowledgePrivacy ? AUTH_TEXT.privacyRequiredError : prev.privacy,
+      }));
+      return;
+    }
+    return handleGoogleAuth({
+      accept_terms: true,
+      acknowledge_privacy: true,
+      terms_version: activePolicies.terms?.version || null,
+      privacy_version: activePolicies.privacy?.version || null,
+      terms_policy_id: activePolicies.terms?.id || null,
+      privacy_policy_id: activePolicies.privacy?.id || null,
+    });
+  }, [acceptTerms, acknowledgePrivacy, activePolicies, handleGoogleAuth]);
 
   const getFeatureIcon = (icon) => {
     switch (icon) {
@@ -165,10 +222,21 @@ export const RegisterPage = () => {
     }));
   };
 
-  const handleCheckboxChange = (e) => {
-    setAgreeTerms(e.target.checked);
+  const handleTermsCheckboxChange = (e) => {
+    setAcceptTerms(e.target.checked);
     if (fieldErrors.terms) {
       setFieldErrors((prev) => ({ ...prev, terms: '' }));
+    }
+    if (genericError) {
+      setGenericError('');
+      setIsNetworkError(false);
+    }
+  };
+
+  const handlePrivacyCheckboxChange = (e) => {
+    setAcknowledgePrivacy(e.target.checked);
+    if (fieldErrors.privacy) {
+      setFieldErrors((prev) => ({ ...prev, privacy: '' }));
     }
     if (genericError) {
       setGenericError('');
@@ -184,6 +252,7 @@ export const RegisterPage = () => {
       password: '',
       confirmPassword: '',
       terms: '',
+      privacy: '',
     };
     let isValid = true;
 
@@ -226,9 +295,13 @@ export const RegisterPage = () => {
       isValid = false;
     }
 
-    // Terms checkbox (client-side required; UserCreate backend schema does not accept agree_terms)
-    if (!agreeTerms) {
+    // Separate required legal controls (never pre-checked; validated against active backend policy versions)
+    if (!acceptTerms) {
       errors.terms = AUTH_TEXT.termsRequiredError;
+      isValid = false;
+    }
+    if (!acknowledgePrivacy) {
+      errors.privacy = AUTH_TEXT.privacyRequiredError;
       isValid = false;
     }
 
@@ -251,6 +324,12 @@ export const RegisterPage = () => {
         full_name: fullName.trim(),
         email: normalizeEmail(email),
         password: password,
+        accept_terms: true,
+        acknowledge_privacy: true,
+        terms_version: activePolicies.terms?.version || null,
+        privacy_version: activePolicies.privacy?.version || null,
+        terms_policy_id: activePolicies.terms?.id || null,
+        privacy_policy_id: activePolicies.privacy?.id || null,
       });
 
       const isInviteRedirect = Boolean(safeRedirect && safeRedirect.startsWith('/auth/accept-invitation'));
@@ -275,6 +354,16 @@ export const RegisterPage = () => {
       if (!err.response) {
         setGenericError(AUTH_TEXT.networkError);
         setIsNetworkError(true);
+      } else if (err.response.status === 409 && err.response.data?.detail?.code === 'stale_legal_policy_version') {
+        setAcceptTerms(false);
+        setAcknowledgePrivacy(false);
+        loadActivePolicies();
+        setGenericError(
+          err.response.data?.detail?.message ||
+            'The active Terms & Conditions or Privacy Policy version has changed. Please review and confirm the latest versions.'
+        );
+      } else if (err.response.status === 400 && typeof err.response.data?.detail === 'object' && err.response.data?.detail?.message) {
+        setGenericError(err.response.data.detail.message);
       } else if (err.response.status === 400 && typeof err.response.data?.detail === 'string') {
         const detail = err.response.data.detail;
         if (detail.toLowerCase().includes('already exists') || detail.toLowerCase().includes('email')) {
@@ -711,32 +800,79 @@ export const RegisterPage = () => {
                 )}
               </div>
 
-              {/* Terms of Service & Privacy Policy Checkbox (~16px above checkbox via pt-4) */}
-              <div className="pt-4">
-                <label className="flex items-start gap-2.5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    required
-                    checked={agreeTerms}
-                    onChange={handleCheckboxChange}
-                    aria-invalid={Boolean(fieldErrors.terms)}
-                    aria-describedby={fieldErrors.terms ? `${formId}-terms-error` : undefined}
-                    className="w-4 h-4 mt-0.5 rounded text-btn-primary focus:ring-btn-primary/30 border-slate-300 accent-btn-primary cursor-pointer flex-shrink-0"
-                  />
-                  <span className="text-xs sm:text-sm text-text-secondary leading-snug">
-                    {AUTH_TEXT.termsAgreementText}
-                  </span>
-                </label>
-                {fieldErrors.terms && (
-                  <p
-                    id={`${formId}-terms-error`}
-                    role="alert"
-                    aria-live="polite"
-                    className="text-xs text-error font-medium pt-1"
-                  >
-                    {fieldErrors.terms}
-                  </p>
-                )}
+              {/* Separate Terms & Conditions and Privacy Policy Checkboxes */}
+              <div className="pt-4 space-y-2.5">
+                <div>
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      id={`${formId}-accept-terms`}
+                      type="checkbox"
+                      required
+                      checked={acceptTerms}
+                      onChange={handleTermsCheckboxChange}
+                      aria-invalid={Boolean(fieldErrors.terms)}
+                      aria-describedby={fieldErrors.terms ? `${formId}-terms-error` : undefined}
+                      className="w-4 h-4 mt-0.5 rounded text-btn-primary focus:ring-btn-primary/30 border-slate-300 accent-btn-primary cursor-pointer flex-shrink-0"
+                    />
+                    <span className="text-xs sm:text-sm text-text-secondary leading-snug">
+                      I agree to the{' '}
+                      <Link
+                        to="/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold text-btn-primary hover:underline"
+                      >
+                        Terms &amp; Conditions{activePolicies.terms?.version ? ` (v${activePolicies.terms.version})` : ''}
+                      </Link>
+                    </span>
+                  </label>
+                  {fieldErrors.terms && (
+                    <p
+                      id={`${formId}-terms-error`}
+                      role="alert"
+                      aria-live="polite"
+                      className="text-xs text-error font-medium pt-1"
+                    >
+                      {fieldErrors.terms}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      id={`${formId}-acknowledge-privacy`}
+                      type="checkbox"
+                      required
+                      checked={acknowledgePrivacy}
+                      onChange={handlePrivacyCheckboxChange}
+                      aria-invalid={Boolean(fieldErrors.privacy)}
+                      aria-describedby={fieldErrors.privacy ? `${formId}-privacy-error` : undefined}
+                      className="w-4 h-4 mt-0.5 rounded text-btn-primary focus:ring-btn-primary/30 border-slate-300 accent-btn-primary cursor-pointer flex-shrink-0"
+                    />
+                    <span className="text-xs sm:text-sm text-text-secondary leading-snug">
+                      I acknowledge the{' '}
+                      <Link
+                        to="/privacy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold text-btn-primary hover:underline"
+                      >
+                        Privacy Policy{activePolicies.privacy?.version ? ` (v${activePolicies.privacy.version})` : ''}
+                      </Link>
+                    </span>
+                  </label>
+                  {fieldErrors.privacy && (
+                    <p
+                      id={`${formId}-privacy-error`}
+                      role="alert"
+                      aria-live="polite"
+                      className="text-xs text-error font-medium pt-1"
+                    >
+                      {fieldErrors.privacy}
+                    </p>
+                  )}
+                </div>
               </div>
 
               {/* Full-Width Purple Create Account CTA Button (~20px between checkbox and button via mt-5) */}
@@ -773,7 +909,7 @@ export const RegisterPage = () => {
             {/* Social SSO Buttons: Google, Microsoft, GitHub (Three equal squares, equal gaps) */}
             <div className="w-full">
               <SocialAuthButtons
-                onGoogleClick={handleGoogleAuth}
+                onGoogleClick={handleGoogleSignup}
                 googleLoading={isGoogleLoading}
                 googleAvailable={googleAvailable}
                 googleUnavailableReason={googleUnavailableReason}

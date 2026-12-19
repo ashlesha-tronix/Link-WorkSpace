@@ -3,15 +3,16 @@ from typing import List, Optional, Callable, Dict, Set
 from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
-from sqlalchemy import select, update as sa_update, and_
+from sqlalchemy import select, update as sa_update, and_, or_, exists, func
 from sqlalchemy.orm import joinedload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.config import settings
 from backend.app.database import get_db
-from backend.app.models import User, Membership, AuthSession
+from backend.app.models import User, Membership, AuthSession, LegalPolicy, UserPolicyAcceptance
 from backend.app.core.websockets import ws_manager
 from backend.app.services.auth_sessions import _as_utc
+from backend.app.services.legal_service import get_user_legal_status
 from backend.app.services.membership_auth import normalize_org_role, resolve_user_membership_context
 
 oauth2_scheme = OAuth2PasswordBearer(
@@ -68,6 +69,42 @@ def is_onboarding_or_profile_path(path: str, method: str) -> bool:
     return False
 
 
+def is_legal_policy_exempt_path(path: str, method: str) -> bool:
+    clean_path = path.rstrip("/")
+    api_prefix = settings.API_V1_PREFIX.rstrip("/")
+    upper_method = (method or "GET").upper()
+
+    if clean_path in ("/health", "/health/db", "/docs", "/openapi.json", "/redoc"):
+        return True
+
+    if clean_path in (
+        f"{api_prefix}/auth/me",
+        f"{api_prefix}/auth/logout",
+        f"{api_prefix}/auth/logout-all",
+        f"{api_prefix}/auth/refresh-token",
+        f"{api_prefix}/auth/csrf",
+        f"{api_prefix}/auth/resend-verification",
+        f"{api_prefix}/auth/verify-email",
+        f"{api_prefix}/auth/request-verification",
+    ):
+        return True
+
+    if clean_path == f"{api_prefix}/auth/sessions" or clean_path.startswith(f"{api_prefix}/auth/sessions/"):
+        return True
+
+    if upper_method == "GET" and (
+        clean_path == f"{api_prefix}/legal/policies"
+        or clean_path.startswith(f"{api_prefix}/legal/policies/")
+        or clean_path in (f"{api_prefix}/legal/status", f"{api_prefix}/legal/drafts")
+    ):
+        return True
+
+    if upper_method == "POST" and clean_path == f"{api_prefix}/legal/accept":
+        return True
+
+    return False
+
+
 async def get_current_active_user(
     request: Request = None,
     token: Optional[str] = Depends(oauth2_scheme),
@@ -102,10 +139,40 @@ async def get_current_active_user(
     except JWTError:
         raise credentials_exception
 
+    legal_pending_expr = exists(
+        select(LegalPolicy.id).where(
+            LegalPolicy.is_active.is_(True),
+            ~exists(
+                select(UserPolicyAcceptance.id).where(
+                    UserPolicyAcceptance.user_id == User.id,
+                    or_(
+                        UserPolicyAcceptance.policy_id == LegalPolicy.id,
+                        and_(
+                            LegalPolicy.requires_reacceptance.is_(False),
+                            UserPolicyAcceptance.policy_type == LegalPolicy.policy_type,
+                        ),
+                    ),
+                )
+            ),
+        )
+    ).label("legal_acceptance_pending")
+    legal_published_count_expr = (
+        select(func.count(LegalPolicy.id))
+        .where(LegalPolicy.is_active.is_(True))
+        .scalar_subquery()
+        .label("legal_published_count")
+    )
+
     session_id = payload.get("sid")
     if session_id:
         res = await db.execute(
-            select(User, AuthSession.revoked_at, AuthSession.expires_at)
+            select(
+                User,
+                AuthSession.revoked_at,
+                AuthSession.expires_at,
+                legal_pending_expr,
+                legal_published_count_expr,
+            )
             .outerjoin(
                 AuthSession,
                 and_(
@@ -123,6 +190,8 @@ async def get_current_active_user(
         user = row[0] if row else None
         sess_revoked_at = row[1] if row else None
         sess_expires_at = _as_utc(row[2]) if row and row[2] is not None else None
+        legal_pending = bool(row[3]) if row else False
+        legal_published_count = int(row[4] or 0) if row else 0
         now_auth = datetime.now(timezone.utc)
         if (
             not user
@@ -136,14 +205,17 @@ async def get_current_active_user(
             request.state.auth_session_id = str(session_id)
     else:
         res = await db.execute(
-            select(User)
+            select(User, legal_pending_expr, legal_published_count_expr)
             .options(
                 joinedload(User.organization),
                 joinedload(User.memberships).joinedload(Membership.organization),
             )
             .where(User.id == user_id)
         )
-        user = res.unique().scalars().first()
+        row = res.unique().first()
+        user = row[0] if row else None
+        legal_pending = bool(row[1]) if row else False
+        legal_published_count = int(row[2] or 0) if row else 0
         if not user:
             raise credentials_exception
 
@@ -157,6 +229,29 @@ async def get_current_active_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Inactive user account. Contact your workspace administrator.",
         )
+
+    if request is not None and not is_legal_policy_exempt_path(request.url.path, request.method):
+        if settings.is_production and legal_published_count < 2:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "code": "legal_policies_unavailable",
+                    "message": "Published legal policies are required before accessing Live Workspace in production.",
+                },
+            )
+        if legal_pending:
+            legal_status = await get_user_legal_status(user.id, db, settings)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "legal_acceptance_required",
+                    "reason": legal_status.get("reason") or "acceptance_required",
+                    "message": "You must accept the active Terms & Conditions and acknowledge the Privacy Policy before continuing.",
+                    "missing_policies": legal_status.get("missing_policies", []),
+                    "terms_version": (legal_status.get("terms") or {}).get("version"),
+                    "privacy_version": (legal_status.get("privacy") or {}).get("version"),
+                },
+            )
 
     # Server-side authorization: resolve active membership authoritatively without falling back
     # to stale User.role or User.organization_id when an explicit non-active membership exists.

@@ -2,6 +2,7 @@ import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth, AuthContext, AuthProvider } from '../context/AuthContext';
 import { isOnboardingPath, isWorkspacePath } from '../utils/navigation';
+import { sanitizeInternalRedirect } from '../utils/authCookieHelpers';
 import { AlertTriangle, RefreshCw, LogOut } from 'lucide-react';
 
 export { useAuth, AuthContext, AuthProvider };
@@ -95,7 +96,34 @@ export const ProtectedRoute = ({ children }) => {
   }
 
   const currentPath = location.pathname;
+  const isLegalAcceptRoute = currentPath === '/legal/accept' || currentPath === '/legal/accept/';
+  const requiresLegalAcceptance = Boolean(user?.legal_acceptance_required);
+
+  if (requiresLegalAcceptance && !isLegalAcceptRoute) {
+    const returnTarget = `${location.pathname}${location.search || ''}`;
+    return (
+      <Navigate
+        to={`/legal/accept?redirect=${encodeURIComponent(returnTarget)}`}
+        replace
+      />
+    );
+  }
+
   const isOrgRequired = Boolean(user?.organization_required);
+
+  if (!requiresLegalAcceptance && isLegalAcceptRoute) {
+    const queryRedirect = sanitizeInternalRedirect(
+      new URLSearchParams(location.search || '').get('redirect') || ''
+    );
+    const dest =
+      queryRedirect && !queryRedirect.startsWith('/legal/accept')
+        ? queryRedirect
+        : isOrgRequired
+          ? '/onboarding'
+          : '/workspace/dashboard';
+    return <Navigate to={dest} replace />;
+  }
+
   const isWorkspace = isWorkspacePath(currentPath);
   const isOnboarding = isOnboardingPath(currentPath);
   const revokedReason = user?.access_revoked_reason || revocationNotice?.code || null;
@@ -205,7 +233,7 @@ export const ProtectedRoute = ({ children }) => {
   }
 
   // 6. Authorized - render child views with current user context
-  return React.isValidElement(children)
+  return React.isValidElement(children) && typeof children.type !== 'string'
     ? React.cloneElement(children, { currentUser: user })
     : children;
 };

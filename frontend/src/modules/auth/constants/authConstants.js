@@ -53,7 +53,8 @@ export const AUTH_TEXT = {
   createPasswordPlaceholder: 'Create a strong password',
   passwordStrengthLabel: 'Password Strength',
   passwordHint: 'At least 8 characters with a mix of letters, numbers, and symbols.',
-  termsAgreementText: 'I agree to the Terms of Service and Privacy Policy',
+  termsAgreementText: 'I agree to the Terms & Conditions',
+  privacyAckText: 'I acknowledge the Privacy Policy',
   createAccountButtonText: 'Create Account',
   creatingAccountButtonText: 'Creating Account...',
   alreadyAccountPrompt: 'Already have an account?',
@@ -71,7 +72,8 @@ export const AUTH_TEXT = {
   oauthUnavailableTooltip: 'Not available yet',
   genericError: 'Invalid email or password',
   networkError: 'Unable to connect to the server. Please check your connection.',
-  termsRequiredError: 'You must agree to the Terms of Service and Privacy Policy.',
+  termsRequiredError: 'You must agree to the Terms & Conditions to create an account.',
+  privacyRequiredError: 'You must acknowledge the Privacy Policy to create an account.',
   nameRequiredError: 'Please enter your full name.',
   emailInvalidError: 'Please enter a valid email address (e.g., name@company.com).',
   duplicateEmailError: 'A user with this email address already exists.',
@@ -218,6 +220,7 @@ export const GOOGLE_OAUTH_ERROR_MESSAGES = {
   oauth_link_session_invalid: 'Please sign in again before linking your Google account.',
   google_provider_timeout: 'Google authentication timed out. Please try again.',
   google_provider_unavailable: 'Unable to reach Google authentication services right now.',
+  legal_policies_unavailable: 'Published legal policies are required before creating an account in this environment.',
   provider_error: 'Google could not complete authentication. Please try again.',
 };
 

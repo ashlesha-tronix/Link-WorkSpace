@@ -28,6 +28,12 @@ class UserBase(BaseSchema):
     department: Optional[str] = None
     phone: Optional[str] = None
     slack_handle: Optional[str] = None
+    accept_terms: bool = False
+    acknowledge_privacy: bool = False
+    terms_version: Optional[str] = None
+    privacy_version: Optional[str] = None
+    terms_policy_id: Optional[str] = None
+    privacy_policy_id: Optional[str] = None
     email_verified: bool = False
     onboarding_completed: bool = False
     timezone: Optional[str] = None
@@ -68,6 +74,12 @@ class UserCreate(BaseSchema):
     department: Optional[str] = None
     phone: Optional[str] = None
     slack_handle: Optional[str] = None
+    accept_terms: bool = False
+    acknowledge_privacy: bool = False
+    terms_version: Optional[str] = None
+    privacy_version: Optional[str] = None
+    terms_policy_id: Optional[str] = None
+    privacy_policy_id: Optional[str] = None
 
     @field_validator("password")
     @classmethod
@@ -159,6 +171,9 @@ class UserRead(UserBase):
     organization_required: bool = False
     membership_status: Optional[str] = None
     access_revoked_reason: Optional[str] = None
+    legal_acceptance_required: bool = False
+    legal_policies_published: bool = False
+    legal_acceptance_reason: Optional[str] = None
     memberships: List[UserMembershipRead] = []
     created_at: datetime
     appearance_preferences: Optional[Dict[str, Any]] = None

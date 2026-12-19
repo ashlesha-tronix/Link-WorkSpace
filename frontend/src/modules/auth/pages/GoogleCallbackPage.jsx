@@ -34,12 +34,13 @@ export const GoogleCallbackPage = () => {
   const completedRef = useRef(false);
 
   const routeAfterAuth = (userObj) => {
-    if (safeRedirect) {
-      navigate(safeRedirect, { replace: true });
-    } else if (userObj && !userObj.organization_required) {
-      navigate('/workspace/dashboard', { replace: true });
+    const destination =
+      safeRedirect ||
+      (userObj && !userObj.organization_required ? '/workspace/dashboard' : '/onboarding');
+    if (userObj?.legal_acceptance_required && !destination.startsWith('/legal/accept')) {
+      navigate(`/legal/accept?redirect=${encodeURIComponent(destination)}`, { replace: true });
     } else {
-      navigate('/onboarding', { replace: true });
+      navigate(destination, { replace: true });
     }
   };
 

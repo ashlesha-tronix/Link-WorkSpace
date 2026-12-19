@@ -16,6 +16,7 @@ from backend.app.services.sla_scheduler import sla_scheduler
 from backend.app.services.support_service import support_retry_scheduler
 from backend.app.services.email_service import email_service, validate_brevo_config
 from backend.app.services.google_oauth import validate_google_oauth_config
+from backend.app.services.legal_service import validate_legal_config
 from backend.app.services.storage_service import StorageError, storage_service, validate_storage_configuration
 from backend.app.middleware import (
     SecurityHeadersMiddleware,
@@ -42,6 +43,8 @@ async def lifespan(app: FastAPI):
             logger.warning("Production startup notice: Brevo transactional email configuration is incomplete.")
         if not validate_google_oauth_config().enabled:
             logger.warning("Production startup notice: Google OAuth configuration is incomplete or unconfigured.")
+        if not validate_legal_config(settings).valid:
+            logger.warning("Production startup notice: Legal policy configuration (LEGAL_*) is incomplete or placeholder.")
         try:
             validate_storage_configuration()
         except StorageError as exc:

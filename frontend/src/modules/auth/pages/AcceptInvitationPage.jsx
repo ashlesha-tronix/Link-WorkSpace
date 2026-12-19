@@ -94,6 +94,11 @@ export const AcceptInvitationPage = () => {
           navigate(dest, { replace: true });
         }, 1200);
       } catch (err) {
+        const errCode = err?.response?.data?.detail?.code || err?.errorCode;
+        if (err?.response?.status === 403 && errCode === 'legal_acceptance_required') {
+          navigate(`/legal/accept?redirect=${encodeURIComponent(acceptPath)}`, { replace: true });
+          return;
+        }
         setErrorMessage(
           getApiErrorMessage(err, 'Unable to accept invitation. It may be invalid, expired, or issued for another email address.')
         );
@@ -106,10 +111,14 @@ export const AcceptInvitationPage = () => {
 
   useEffect(() => {
     if (!authLoading && isAuthenticated && queryToken && !autoAttempted && !acceptedResult) {
+      if (user?.legal_acceptance_required) {
+        navigate(`/legal/accept?redirect=${encodeURIComponent(acceptPath)}`, { replace: true });
+        return;
+      }
       setAutoAttempted(true);
       handleAccept(queryToken);
     }
-  }, [authLoading, isAuthenticated, queryToken, autoAttempted, acceptedResult, handleAccept]);
+  }, [authLoading, isAuthenticated, queryToken, autoAttempted, acceptedResult, handleAccept, user?.legal_acceptance_required, navigate, acceptPath]);
 
   const handleSwitchAccount = async () => {
     try {

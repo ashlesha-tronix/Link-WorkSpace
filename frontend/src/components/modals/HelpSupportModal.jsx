@@ -567,24 +567,45 @@ export const HelpSupportModal = ({
               />
             </div>
 
-            {/* Submit Action */}
-            <div className="flex items-center justify-end gap-3 pt-1">
-              <button
-                type="button"
-                onClick={handleClose}
-                disabled={isSubmitting}
-                className="px-4 py-2 rounded-lg border border-border-subtle bg-surface-card hover:bg-canvas-lavender text-text-secondary hover:text-text-primary font-label text-label-md text-xs transition-colors cursor-pointer disabled:opacity-50"
-              >
-                Close
-              </button>
-              <button
-                type="submit"
-                disabled={isSubmitting || isSelectedDeskUnavailable}
-                className="px-5 py-2 rounded-lg bg-btn-primary hover:bg-primary-hover active:bg-primary text-on-primary font-label text-label-md text-xs flex items-center gap-2 shadow-xs transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>{isSubmitting ? 'Submitting...' : 'Submit Support Request'}</span>
-              </button>
+            {/* Submit Action & Legal Links */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex items-center gap-3 text-[11px] text-text-muted">
+                <a
+                  href="/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-primary hover:underline transition-colors"
+                >
+                  Terms &amp; Conditions
+                </a>
+                <span aria-hidden="true">•</span>
+                <a
+                  href="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-primary hover:underline transition-colors"
+                >
+                  Privacy Policy
+                </a>
+              </div>
+              <div className="flex items-center gap-3 ml-auto">
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  disabled={isSubmitting}
+                  className="px-4 py-2 rounded-lg border border-border-subtle bg-surface-card hover:bg-canvas-lavender text-text-secondary hover:text-text-primary font-label text-label-md text-xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting || isSelectedDeskUnavailable}
+                  className="px-5 py-2 rounded-lg bg-btn-primary hover:bg-primary-hover active:bg-primary text-on-primary font-label text-label-md text-xs flex items-center gap-2 shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{isSubmitting ? 'Submitting...' : 'Submit Support Request'}</span>
+                </button>
+              </div>
             </div>
           </form>
         </div>

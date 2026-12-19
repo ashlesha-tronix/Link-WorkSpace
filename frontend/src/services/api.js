@@ -600,11 +600,26 @@ export const authService = {
     const response = await apiClient.get('/auth/providers');
     return response.data;
   },
-  startGoogleAuth: async ({ intent = 'login', redirect = null } = {}) => {
+  startGoogleAuth: async ({
+    intent = 'login',
+    redirect = null,
+    accept_terms = false,
+    acknowledge_privacy = false,
+    terms_version = null,
+    privacy_version = null,
+    terms_policy_id = null,
+    privacy_policy_id = null,
+  } = {}) => {
     sessionConfirmedLoggedOutAt = 0;
     const response = await apiClient.post('/auth/google/start', {
       intent,
       redirect,
+      accept_terms: Boolean(accept_terms),
+      acknowledge_privacy: Boolean(acknowledge_privacy),
+      terms_version,
+      privacy_version,
+      terms_policy_id,
+      privacy_policy_id,
     });
     return response.data;
   },

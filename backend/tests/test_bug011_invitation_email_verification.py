@@ -511,7 +511,8 @@ def test_alembic_033_upgrade_and_downgrade_isolated_sqlite():
     alembic_cfg.set_main_option("script_location", str(repo_root / "backend" / "migrations"))
 
     script = ScriptDirectory.from_config(alembic_cfg)
-    assert script.get_heads() == ["033_invitation_email_verification_provenance"]
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("033_invitation_email_verification_provenance") is not None
 
     spec = importlib.util.spec_from_file_location(
         "mig_033",

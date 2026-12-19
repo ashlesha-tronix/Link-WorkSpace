@@ -27,6 +27,7 @@ from backend.app.database import get_db
 from backend.app.dependencies import get_current_active_user, oauth2_scheme, require_roles
 from backend.app.models import AuditLog, Membership, Organization, Project, ProjectMember, User, WorkspaceSetting
 from backend.app.services.auth_sessions import is_auth_session_active
+from backend.app.services.legal_service import get_user_legal_status
 from backend.app.services.membership_auth import (
     get_user_org_role_sync,
     normalize_org_role,
@@ -574,6 +575,27 @@ async def get_workspace_logo_file(
                     tv_ok = token_tv is None or int(token_tv) == int(getattr(logo_user, "token_version", 0) or 0)
                     sid_ok = (not sid) or await is_auth_session_active(db, str(sid), logo_user.id)
                     if tv_ok and sid_ok:
+                        legal_status = await get_user_legal_status(logo_user.id, db, settings)
+                        if settings.is_production and legal_status.get("production_blocked"):
+                            raise HTTPException(
+                                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                detail={
+                                    "code": "legal_policies_unavailable",
+                                    "message": "Published legal policies are required before accessing Live Workspace in production.",
+                                },
+                            )
+                        if legal_status.get("requires_acceptance"):
+                            raise HTTPException(
+                                status_code=status.HTTP_403_FORBIDDEN,
+                                detail={
+                                    "code": "legal_acceptance_required",
+                                    "reason": legal_status.get("reason") or "acceptance_required",
+                                    "message": "You must accept the active Terms & Conditions and acknowledge the Privacy Policy before continuing.",
+                                    "missing_policies": legal_status.get("missing_policies", []),
+                                    "terms_version": (legal_status.get("terms") or {}).get("version"),
+                                    "privacy_version": (legal_status.get("privacy") or {}).get("version"),
+                                },
+                            )
                         auth_ctx = await resolve_user_membership_context(
                             logo_user,
                             db=db,
@@ -582,6 +604,8 @@ async def get_workspace_logo_file(
                         )
                         if auth_ctx.authorized:
                             authorized = True
+        except HTTPException:
+            raise
         except Exception:
             authorized = False
 
