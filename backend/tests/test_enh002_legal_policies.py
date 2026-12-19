@@ -1425,3 +1425,82 @@ async def test_tronix365_v1_files_cli_publication_and_future_version_lifecycle(
             ("terms", "1.1.0"),
             ("privacy", "1.1.0"),
         }
+
+
+@pytest.mark.anyio
+async def test_public_legal_policies_unauthenticated_503_and_recovery(enh002_env):
+    """
+    BUG-013:
+    1) Public legal endpoints succeed without cookies, auth headers, /auth/me, or /auth/csrf.
+    2) Transient DB connectivity errors (socket.gaierror / asyncpg TimeoutError) return sanitized 503.
+    3) Endpoints recover cleanly to 200 once DB connectivity returns.
+    """
+    import socket
+
+    session_factory = enh002_env["session_factory"]
+    override_get_db = app.dependency_overrides[get_db]
+
+    async with session_factory() as db:
+        await publish_legal_policies_bundle(
+            db,
+            policies=[
+                {"policy_type": "terms", "version": "1.0.0", "approved_sections": _finalized_terms_sections()},
+                {"policy_type": "privacy", "version": "1.0.0", "approved_sections": _finalized_privacy_sections()},
+            ],
+            approved_by="Legal Counsel",
+            approval_reference="BUG013-PUB-1",
+            legal_approved=True,
+            blockers_resolved=True,
+        )
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost:8000") as anon_client:
+        # 1. Fresh unauthenticated client with no cookies or CSRF token gets 200
+        for ep in ("/api/v1/legal/policies", "/api/v1/legal/policies/terms", "/api/v1/legal/policies/privacy"):
+            res = await anon_client.get(ep)
+            assert res.status_code == 200, (ep, res.text)
+        assert (await anon_client.get("/api/v1/legal/policies")).json()["published"] is True
+        assert (await anon_client.get("/api/v1/legal/policies/terms")).json()["version"] == "1.0.0"
+        assert (await anon_client.get("/api/v1/legal/policies/privacy")).json()["version"] == "1.0.0"
+        assert len(anon_client.cookies) == 0
+
+        # 2. Simulate DNS failure (gaierror) -> sanitized 503
+        async def _gaierror_get_db():
+            raise socket.gaierror(11001, "getaddrinfo failed for neon-secret.internal")
+            yield  # pragma: no cover
+
+        app.dependency_overrides[get_db] = _gaierror_get_db
+        try:
+            for ep in ("/api/v1/legal/policies", "/api/v1/legal/policies/terms", "/api/v1/legal/policies/privacy"):
+                res_503 = await anon_client.get(ep, headers={"Origin": "http://localhost:5173"})
+                assert res_503.status_code == 503, (ep, res_503.text)
+                assert res_503.json()["error"]["code"] == "service_unavailable"
+                assert "neon-secret" not in res_503.text
+        finally:
+            app.dependency_overrides[get_db] = override_get_db
+
+        # 3. Simulate asyncpg TimeoutError -> sanitized 503
+        asyncpg_timeout_code = compile("raise TimeoutError()", "site-packages/asyncpg/connection.py", "exec")
+
+        async def _timeout_get_db():
+            exec(asyncpg_timeout_code, {})
+            yield  # pragma: no cover
+
+        app.dependency_overrides[get_db] = _timeout_get_db
+        try:
+            res_timeout = await anon_client.get("/api/v1/legal/policies/terms")
+            assert res_timeout.status_code == 503, res_timeout.text
+            assert res_timeout.json()["error"]["code"] == "service_unavailable"
+        finally:
+            app.dependency_overrides[get_db] = override_get_db
+
+        # 4. Connectivity restored -> endpoints recover cleanly without auth cookies
+        res_bundle = await anon_client.get("/api/v1/legal/policies")
+        res_terms = await anon_client.get("/api/v1/legal/policies/terms")
+        res_privacy = await anon_client.get("/api/v1/legal/policies/privacy")
+        assert res_bundle.status_code == 200
+        assert res_bundle.json()["published"] is True
+        assert res_terms.status_code == 200
+        assert res_terms.json()["version"] == "1.0.0"
+        assert res_privacy.status_code == 200
+        assert res_privacy.json()["version"] == "1.0.0"

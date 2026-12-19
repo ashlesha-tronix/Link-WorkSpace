@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FileText, Shield, ArrowLeft, AlertCircle, Calendar, Building2, Mail, Scale } from 'lucide-react';
+import { FileText, Shield, ArrowLeft, AlertCircle, Calendar, Building2, Mail, Scale, RotateCw } from 'lucide-react';
 import { legalService } from '../../../services/legalService';
 import { getApiErrorMessage } from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
@@ -19,41 +19,58 @@ export const LegalPolicyPage = ({ policyType = 'terms' }) => {
 
   const [policy, setPolicy] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [errorKind, setErrorKind] = useState(null);
   const [unavailableReason, setUnavailableReason] = useState('');
+  const requestSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
-    let active = true;
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const loadPolicy = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setPolicy(null);
+    setErrorKind(null);
     setUnavailableReason('');
 
-    legalService
-      .getPolicy(policyType)
-      .then((data) => {
-        if (!active) return;
-        setPolicy(data);
-      })
-      .catch((err) => {
-        if (!active) return;
-        const status = err?.response?.status;
-        if (status === 404) {
-          setUnavailableReason(
-            'This policy has not been published yet in this environment. No approved production policy is currently active.'
-          );
-        } else {
-          setUnavailableReason(
-            getApiErrorMessage(err, 'Unable to load this legal policy right now. Please try again later.')
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
+    try {
+      const data = await legalService.getPolicy(policyType);
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
+      if (!data || typeof data !== 'object' || !Array.isArray(data.sections)) {
+        setErrorKind('unavailable');
+        setUnavailableReason('Unable to load this legal policy right now. Please try again.');
+        return;
+      }
+      setPolicy(data);
+    } catch (err) {
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
+      const status = err?.response?.status;
+      if (status === 404) {
+        setErrorKind('unpublished');
+        setUnavailableReason(
+          'This policy has not been published yet in this environment. No approved production policy is currently active.'
+        );
+      } else {
+        setErrorKind('unavailable');
+        setUnavailableReason(
+          getApiErrorMessage(err, 'Unable to load this legal policy right now. Please try again.')
+        );
+      }
+    } finally {
+      if (isMountedRef.current && seq === requestSeqRef.current) {
+        setLoading(false);
+      }
+    }
   }, [policyType]);
+
+  useEffect(() => {
+    loadPolicy();
+  }, [loadPolicy]);
 
   return (
     <div className="min-h-screen bg-canvas-main text-text-primary flex flex-col">
@@ -103,15 +120,32 @@ export const LegalPolicyPage = ({ policyType = 'terms' }) => {
               <AlertCircle className="w-6 h-6" aria-hidden="true" />
             </div>
             <h1 className="font-headline text-2xl font-bold text-text-primary">
-              {defaultTitle} — Not Currently Published
+              {errorKind === 'unpublished'
+                ? `${defaultTitle} — Not Currently Published`
+                : `${defaultTitle} — Temporarily Unavailable`}
             </h1>
             <p className="text-sm text-text-secondary leading-relaxed max-w-2xl">
               {unavailableReason}
             </p>
             <div className="pt-2 flex flex-wrap items-center gap-3">
+              {errorKind !== 'unpublished' && (
+                <button
+                  type="button"
+                  onClick={loadPolicy}
+                  disabled={loading}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-btn-primary hover:bg-primary-hover text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Retry</span>
+                </button>
+              )}
               <Link
                 to="/"
-                className="px-4 py-2 rounded-lg bg-btn-primary hover:bg-primary-hover text-white text-xs sm:text-sm font-semibold transition-colors"
+                className={
+                  errorKind === 'unpublished'
+                    ? 'px-4 py-2 rounded-lg bg-btn-primary hover:bg-primary-hover text-white text-xs sm:text-sm font-semibold transition-colors'
+                    : 'px-4 py-2 rounded-lg border border-border-subtle bg-canvas-main hover:bg-canvas-lavender text-text-primary text-xs sm:text-sm font-semibold transition-colors'
+                }
               >
                 Return Home
               </Link>

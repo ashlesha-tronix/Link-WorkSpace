@@ -1,7 +1,7 @@
-import React, { useState, useId, useCallback, useEffect } from 'react';
+import React, { useState, useId, useCallback, useEffect, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Lock, Mail, User, Eye, EyeOff, AlertCircle, ArrowRight, CheckCircle2, RotateCw, Zap, Ticket, Users, ShieldCheck, BarChart3 } from 'lucide-react';
-import { authService } from '../../../services/api';
+import { authService, getApiErrorMessage } from '../../../services/api';
 import { legalService } from '../../../services/legalService';
 import AuthBrandShowcase from '../components/AuthBrandShowcase';
 import SocialAuthButtons from '../components/SocialAuthButtons';
@@ -52,6 +52,10 @@ export const RegisterPage = () => {
     terms: null,
     privacy: null,
   });
+  const [policiesLoading, setPoliciesLoading] = useState(true);
+  const [policiesLoadError, setPoliciesLoadError] = useState('');
+  const policyReqSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [confirmTouched, setConfirmTouched] = useState(false);
@@ -71,18 +75,49 @@ export const RegisterPage = () => {
     privacy: '',
   });
 
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const loadActivePolicies = useCallback(async () => {
+    const seq = ++policyReqSeqRef.current;
+    setPoliciesLoading(true);
+    setPoliciesLoadError('');
     try {
       const data = await legalService.getActivePolicies();
-      if (data && typeof data === 'object') {
-        setActivePolicies({
-          published: Boolean(data.published),
-          terms: data.terms || null,
-          privacy: data.privacy || null,
-        });
+      if (!isMountedRef.current || seq !== policyReqSeqRef.current) return;
+      if (!data || typeof data !== 'object') {
+        throw new Error('Unable to load required legal policies.');
       }
-    } catch {
-      // Safe no-op: registration continues gracefully if policies endpoint is unavailable
+      const isPublished = Boolean(data.published);
+      if (isPublished && (!data.terms?.version || !data.privacy?.version)) {
+        throw new Error('Active legal policy versions could not be verified.');
+      }
+      setActivePolicies({
+        published: isPublished,
+        terms: data.terms || null,
+        privacy: data.privacy || null,
+      });
+    } catch (err) {
+      if (!isMountedRef.current || seq !== policyReqSeqRef.current) return;
+      setActivePolicies({
+        published: false,
+        terms: null,
+        privacy: null,
+      });
+      setPoliciesLoadError(
+        getApiErrorMessage(
+          err,
+          'Unable to load required legal policies right now. Please retry before creating your account.'
+        )
+      );
+    } finally {
+      if (isMountedRef.current && seq === policyReqSeqRef.current) {
+        setPoliciesLoading(false);
+      }
     }
   }, []);
 
@@ -123,6 +158,14 @@ export const RegisterPage = () => {
   const handleGoogleSignup = useCallback(() => {
     setGenericError('');
     setIsNetworkError(false);
+    if (policiesLoading) {
+      setGenericError('Please wait while legal policies finish loading before continuing.');
+      return;
+    }
+    if (policiesLoadError) {
+      setGenericError(policiesLoadError);
+      return;
+    }
     if (!acceptTerms || !acknowledgePrivacy) {
       setFieldErrors((prev) => ({
         ...prev,
@@ -139,7 +182,7 @@ export const RegisterPage = () => {
       terms_policy_id: activePolicies.terms?.id || null,
       privacy_policy_id: activePolicies.privacy?.id || null,
     });
-  }, [acceptTerms, acknowledgePrivacy, activePolicies, handleGoogleAuth]);
+  }, [acceptTerms, acknowledgePrivacy, activePolicies, handleGoogleAuth, policiesLoadError, policiesLoading]);
 
   const getFeatureIcon = (icon) => {
     switch (icon) {
@@ -295,7 +338,14 @@ export const RegisterPage = () => {
       isValid = false;
     }
 
-    // Separate required legal controls (never pre-checked; validated against active backend policy versions)
+    // Separate required legal controls (never pre-checked; never bypassed if policy fetch failed)
+    if (policiesLoading) {
+      setGenericError('Please wait while legal policies finish loading before continuing.');
+      isValid = false;
+    } else if (policiesLoadError) {
+      setGenericError(policiesLoadError);
+      isValid = false;
+    }
     if (!acceptTerms) {
       errors.terms = AUTH_TEXT.termsRequiredError;
       isValid = false;
@@ -802,6 +852,29 @@ export const RegisterPage = () => {
 
               {/* Separate Terms & Conditions and Privacy Policy Checkboxes */}
               <div className="pt-4 space-y-2.5">
+                {policiesLoadError && (
+                  <div
+                    role="alert"
+                    aria-live="polite"
+                    className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-start justify-between gap-2.5 text-amber-900"
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" aria-hidden="true" />
+                      <span className="text-xs leading-snug break-words">
+                        Unable to verify active legal policies: {policiesLoadError}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={loadActivePolicies}
+                      disabled={policiesLoading}
+                      className="flex-shrink-0 text-xs font-semibold text-btn-primary hover:underline flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <RotateCw className="w-3 h-3" aria-hidden="true" />
+                      Retry
+                    </button>
+                  </div>
+                )}
                 <div>
                   <label className="flex items-start gap-2.5 cursor-pointer select-none">
                     <input
@@ -878,7 +951,7 @@ export const RegisterPage = () => {
               {/* Full-Width Purple Create Account CTA Button (~20px between checkbox and button via mt-5) */}
               <button
                 type="submit"
-                disabled={isLoading || isSuccess}
+                disabled={isLoading || isSuccess || policiesLoading || Boolean(policiesLoadError)}
                 className="w-full mt-5 h-11 sm:h-12 px-4 bg-btn-primary hover:bg-primary-hover active:scale-[0.99] text-white font-semibold text-sm sm:text-base rounded-xl shadow-[0_8px_20px_-4px_rgba(96,64,240,0.45)] transition-all flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-btn-primary/40 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
               >
                 {isLoading && (
@@ -913,7 +986,7 @@ export const RegisterPage = () => {
                 googleLoading={isGoogleLoading}
                 googleAvailable={googleAvailable}
                 googleUnavailableReason={googleUnavailableReason}
-                disabled={isLoading || isSuccess}
+                disabled={isLoading || isSuccess || policiesLoading || Boolean(policiesLoadError)}
               />
             </div>
 

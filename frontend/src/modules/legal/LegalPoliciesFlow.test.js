@@ -791,3 +791,273 @@ test('ENH-002 Existing-user legal acceptance preserves invitation redirect witho
     authService.setCurrentUserCache(null);
   }
 });
+
+test('BUG-013 LegalPolicyPage distinguishes 503 from 404 and recovers via Retry without /auth/me or /auth/csrf', async () => {
+  const originalAdapter = apiClient.defaults.adapter;
+  let termsCalls = 0;
+  let return503 = true;
+
+  apiClient.defaults.adapter = async (config) => {
+    const url = config.url || '';
+    if (url.includes('/auth/me') || url.includes('/auth/csrf')) {
+      const err = new Error('Unauthorized');
+      err.response = { status: 401, data: { detail: 'Unauthorized' } };
+      throw err;
+    }
+    if (url.includes('/legal/policies/terms')) {
+      termsCalls += 1;
+      if (return503) {
+        const err = new Error('Service Unavailable');
+        err.response = {
+          status: 503,
+          data: {
+            error: { code: 'service_unavailable', message: 'Database service is temporarily unavailable.' },
+            detail: 'Database service is temporarily unavailable.',
+          },
+        };
+        throw err;
+      }
+      return {
+        status: 200,
+        data: {
+          id: 'pol_t_1',
+          policy_type: 'terms',
+          version: '1.0.0',
+          title: 'Terms & Conditions',
+          product: 'Live Workspace',
+          effective_date: '2026-12-19',
+          company_name: 'Tronix365',
+          contact_email: 'shubham.tronix365@gmail.com',
+          sections: [
+            {
+              number: 1,
+              heading: 'Introduction and acceptance',
+              blocks: [{ type: 'paragraph', text: 'Terms active after retry recovery.' }],
+            },
+          ],
+        },
+        headers: {},
+        config,
+      };
+    }
+    if (url.includes('/legal/policies/privacy')) {
+      const err = new Error('Not found');
+      err.response = { status: 404, data: { detail: { code: 'legal_policy_not_published' } } };
+      throw err;
+    }
+    return { status: 200, data: {}, headers: {}, config };
+  };
+
+  const container = createFakeElement('div');
+  const root = createRoot(container);
+  try {
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          AuthContext.Provider,
+          { value: { isAuthenticated: false, isLoading: false, user: null, error: 'We could not verify your session' } },
+          React.createElement(
+            MemoryRouter,
+            { initialEntries: ['/terms'] },
+            React.createElement(LegalPolicyPage, { policyType: 'terms' })
+          )
+        )
+      );
+    });
+    await flush();
+
+    // 503 must show Temporarily Unavailable + Retry (NEVER "Not Currently Published")
+    const errText = collectText(container);
+    assert.match(errText, /Temporarily Unavailable/i);
+    assert.doesNotMatch(errText, /Not Currently Published/i);
+    const retryBtn = findDomNode(
+      container,
+      (el) => el.tagName === 'BUTTON' && /Retry/i.test(collectText(el))
+    );
+    assert.ok(retryBtn, 'Expected Retry button on 503 error state');
+
+    // Retry recovers when backend becomes reachable
+    return503 = false;
+    await React.act(async () => {
+      getReactProps(retryBtn).onClick?.();
+    });
+    await flush();
+    assert.equal(termsCalls, 2);
+    const okText = collectText(container);
+    assert.match(okText, /Terms & Conditions/);
+    assert.match(okText, /v\s*1\.0\.0/);
+    assert.match(okText, /Terms active after retry recovery\./);
+
+    // Genuine 404 shows Not Currently Published without Retry button
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          AuthContext.Provider,
+          { value: { isAuthenticated: false, isLoading: false, user: null } },
+          React.createElement(
+            MemoryRouter,
+            { key: 'privacy-404', initialEntries: ['/privacy'] },
+            React.createElement(LegalPolicyPage, { policyType: 'privacy' })
+          )
+        )
+      );
+    });
+    await flush();
+    assert.match(collectText(container), /Privacy Policy — Not Currently Published/i);
+    const retryOn404 = findDomNode(
+      container,
+      (el) => el.tagName === 'BUTTON' && /Retry/i.test(collectText(el))
+    );
+    assert.equal(retryOn404, null);
+  } finally {
+    await React.act(async () => {
+      root.unmount();
+    });
+    apiClient.defaults.adapter = originalAdapter;
+  }
+});
+
+test('BUG-013 RegisterPage blocks registration & Google signup when /legal/policies returns 503 and recovers on Retry', async () => {
+  const originalAdapter = apiClient.defaults.adapter;
+  let policyFail503 = true;
+  let policyCalls = 0;
+  const regPayloads = [];
+  const googlePayloads = [];
+
+  apiClient.defaults.adapter = async (config) => {
+    const url = config.url || '';
+    if (url.includes('/auth/me') || url.includes('/auth/csrf')) {
+      const err = new Error('Unauthorized');
+      err.response = { status: 401, data: { detail: 'Unauthorized' } };
+      throw err;
+    }
+    if (url.includes('/auth/providers')) {
+      return { status: 200, data: { google: { enabled: true } }, headers: {}, config };
+    }
+    if (url.includes('/legal/policies')) {
+      policyCalls += 1;
+      if (policyFail503) {
+        const err = new Error('Service Unavailable');
+        err.response = {
+          status: 503,
+          data: {
+            error: { code: 'service_unavailable', message: 'Database service is temporarily unavailable.' },
+            detail: 'Database service is temporarily unavailable.',
+          },
+        };
+        throw err;
+      }
+      return {
+        status: 200,
+        data: {
+          published: true,
+          terms: { id: 'pol_t_1', version: '1.0.0' },
+          privacy: { id: 'pol_p_1', version: '1.0.0' },
+        },
+        headers: {},
+        config,
+      };
+    }
+    if (url.includes('/auth/register')) {
+      regPayloads.push(typeof config.data === 'string' ? JSON.parse(config.data) : config.data);
+      return { status: 201, data: { id: 'u_new', email: 'test@acme.io', email_verified: false }, headers: {}, config };
+    }
+    if (url.includes('/auth/google/start')) {
+      googlePayloads.push(typeof config.data === 'string' ? JSON.parse(config.data) : config.data);
+      return { status: 200, data: { authorization_url: 'https://accounts.google.com/o/oauth2/v2/auth?state=ok' }, headers: {}, config };
+    }
+    return { status: 200, data: {}, headers: {}, config };
+  };
+
+  const container = createFakeElement('div');
+  const root = createRoot(container);
+  try {
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          AuthContext.Provider,
+          { value: { isAuthenticated: false, isLoading: false, user: null, error: 'We could not verify your session' } },
+          React.createElement(
+            ToastProvider,
+            null,
+            React.createElement(
+              MemoryRouter,
+              { initialEntries: ['/auth/register'] },
+              React.createElement(RegisterPage)
+            )
+          )
+        )
+      );
+    });
+    await flush();
+
+    // Policy load 503 banner with Retry must appear, and submit/Google must remain blocked
+    assert.match(collectText(container), /Unable to verify active legal policies/i);
+    const submitBtn = findDomNode(
+      container,
+      (el) => el.tagName === 'BUTTON' && el.getAttribute('type') === 'submit'
+    );
+    const googleBtn = findDomNode(
+      container,
+      (el) => el.tagName === 'BUTTON' && String(el.getAttribute('aria-label') || '').includes('Continue with Google')
+    );
+    assert.equal(submitBtn.disabled, true);
+    assert.equal(googleBtn.disabled, true);
+
+    const inputs = findAllDomNodes(
+      container,
+      (el) => el.tagName === 'INPUT' && el.getAttribute('type') !== 'checkbox'
+    );
+    const checkboxes = findAllDomNodes(
+      container,
+      (el) => el.tagName === 'INPUT' && el.getAttribute('type') === 'checkbox'
+    );
+    const form = findDomNode(container, (el) => el.tagName === 'FORM');
+
+    await React.act(async () => {
+      getReactProps(inputs.find((i) => i.getAttribute('name') === 'fullName')).onChange({ target: { value: 'Alex Tester' } });
+      getReactProps(inputs.find((i) => i.getAttribute('name') === 'email')).onChange({ target: { value: 'alex@acme-ops.io' } });
+      getReactProps(inputs.find((i) => i.getAttribute('name') === 'password')).onChange({ target: { value: 'StrongPass123!' } });
+      getReactProps(inputs.find((i) => i.getAttribute('name') === 'confirmPassword')).onChange({ target: { value: 'StrongPass123!' } });
+      getReactProps(checkboxes[0]).onChange({ target: { checked: true } });
+      getReactProps(checkboxes[1]).onChange({ target: { checked: true } });
+    });
+    await React.act(async () => {
+      getReactProps(form).onSubmit({ preventDefault() {} });
+      getReactProps(googleBtn).onClick?.();
+    });
+    await flush();
+    assert.equal(regPayloads.length, 0);
+    assert.equal(googlePayloads.length, 0);
+
+    // Retry policy fetch -> recovers, shows (v1.0.0), and allows registration
+    const retryBtn = findDomNode(
+      container,
+      (el) => el.tagName === 'BUTTON' && /Retry/i.test(collectText(el))
+    );
+    assert.ok(retryBtn);
+    policyFail503 = false;
+    await React.act(async () => {
+      getReactProps(retryBtn).onClick?.();
+    });
+    await flush();
+
+    assert.equal(policyCalls, 2);
+    assert.match(collectText(container), /v1\.0\.0/);
+    assert.equal(submitBtn.disabled, false);
+
+    await React.act(async () => {
+      getReactProps(form).onSubmit({ preventDefault() {} });
+    });
+    await flush();
+    assert.equal(regPayloads.length, 1);
+    assert.equal(regPayloads[0].terms_version, '1.0.0');
+    assert.equal(regPayloads[0].privacy_version, '1.0.0');
+    await new Promise((r) => setTimeout(r, 1550));
+  } finally {
+    await React.act(async () => {
+      root.unmount();
+    });
+    apiClient.defaults.adapter = originalAdapter;
+  }
+});
