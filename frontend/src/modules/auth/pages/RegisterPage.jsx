@@ -253,9 +253,14 @@ export const RegisterPage = () => {
         password: password,
       });
 
-      const loginMsg = regRes?.verification_email_sent
-        ? 'Account created! Please check your email for a verification link, then sign in.'
-        : 'Account created! Please sign in and use Resend Verification to confirm your email address.';
+      const isInviteRedirect = Boolean(safeRedirect && safeRedirect.startsWith('/auth/accept-invitation'));
+      const loginMsg = isInviteRedirect
+        ? regRes?.verification_email_sent
+          ? 'Account created! Sign in to accept your invitation, or check your email for a verification link.'
+          : 'Account created! Sign in to complete accepting your invitation.'
+        : regRes?.verification_email_sent
+          ? 'Account created! Please check your email for a verification link, then sign in.'
+          : 'Account created! Please sign in and use Resend Verification to confirm your email address.';
       const loginTarget = safeRedirect
         ? `/auth/login?redirect=${encodeURIComponent(safeRedirect)}`
         : '/auth/login';
@@ -780,7 +785,7 @@ export const RegisterPage = () => {
             <p className="text-center text-xs sm:text-sm text-text-secondary mt-6 pb-1 font-normal">
               {AUTH_TEXT.alreadyAccountPrompt}{' '}
               <Link
-                to="/auth/login"
+                to={safeRedirect ? `/auth/login?redirect=${encodeURIComponent(safeRedirect)}` : '/auth/login'}
                 className="font-semibold text-btn-primary hover:text-primary-hover ml-1 transition-colors"
               >
                 {AUTH_TEXT.logInLinkText}

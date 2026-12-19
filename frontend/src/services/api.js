@@ -1051,8 +1051,12 @@ export const connectNotificationsWebSocket = (onMessage, onError, onStatusChange
 };
 
 export const supportService = {
-  createRequest: async (data) => {
-    const response = await apiClient.post('/support/requests', data);
+  getConfig: async () => {
+    const response = await apiClient.get('/support/config');
+    return response.data;
+  },
+  createRequest: async (data, config = {}) => {
+    const response = await apiClient.post('/support/requests', data, config);
     return response.data;
   },
 };

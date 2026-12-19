@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     BREVO_API_BASE_URL: Optional[str] = "https://api.brevo.com/v3"
     BREVO_TIMEOUT_SECONDS: float = 10.0
     BREVO_MAX_RETRIES: int = 1
+    SUPPORT_EMAIL: Optional[str] = None
 
     # Google OAuth 2.0 / OpenID Connect
     GOOGLE_CLIENT_ID: Optional[str] = None
@@ -122,7 +123,7 @@ class Settings(BaseSettings):
         cleaned = str(v).strip().strip('"').strip("'").rstrip("/")
         return cleaned if cleaned else None
 
-    @field_validator("BREVO_API_KEY", "BREVO_SENDER_EMAIL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", mode="before")
+    @field_validator("BREVO_API_KEY", "BREVO_SENDER_EMAIL", "SUPPORT_EMAIL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", mode="before")
     @classmethod
     def strip_optional_brevo_str(cls, v: Optional[str]) -> Optional[str]:
         if v is None:

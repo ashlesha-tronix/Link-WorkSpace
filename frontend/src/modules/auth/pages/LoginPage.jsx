@@ -453,7 +453,7 @@ export const LoginPage = () => {
             <p className="auth-signup-text text-center text-xs sm:text-sm text-text-secondary mt-5 font-normal">
               {AUTH_TEXT.noAccountPrompt}{' '}
               <Link
-                to="/auth/register"
+                to={safeRedirect ? `/auth/register?redirect=${encodeURIComponent(safeRedirect)}` : '/auth/register'}
                 className="font-semibold text-btn-primary hover:text-primary-hover ml-1 transition-colors"
               >
                 {AUTH_TEXT.signUpLinkText}

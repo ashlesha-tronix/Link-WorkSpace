@@ -30,8 +30,15 @@ def include_object(object, name, type_, reflected, compare_to):
         return False
     return True
 
-# Set database URL dynamically from environment / app config
-db_url = settings.DATABASE_URL
+# Set database URL from explicit env/config override before falling back to settings
+override_url = os.environ.get("SYNC_DATABASE_URL") or os.environ.get("DATABASE_URL")
+configured_url = config.get_main_option("sqlalchemy.url")
+if override_url:
+    db_url = override_url
+elif configured_url and configured_url.startswith(("postgresql", "postgres://", "sqlite")):
+    db_url = configured_url
+else:
+    db_url = settings.DATABASE_URL
 if db_url.startswith("postgresql://"):
     db_url = db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
 elif db_url.startswith("sqlite:///") and not db_url.startswith("sqlite+aiosqlite:///"):

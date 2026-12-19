@@ -504,3 +504,120 @@ def render_notification_email(
             footer_note="Manage notification preferences in Workspace Settings.",
         ),
     )
+
+
+def _sanitize_subject_part(value: Optional[str], max_len: int = 140) -> str:
+    cleaned = " ".join(str(value or "").replace("\r", " ").replace("\n", " ").split())
+    return cleaned[:max_len]
+
+
+def render_support_request_recipient_email(
+    *,
+    reference_code: str,
+    support_type: str,
+    requester_name: Optional[str],
+    requester_email: str,
+    organization_name: str,
+    category: str,
+    subject: str,
+    message: str,
+    submitted_at: datetime,
+) -> RenderedEmail:
+    type_label = "Organization Support" if support_type == "organization" else "Technical Support"
+    cat_label = category.replace("_", " ").title()
+    ts_str = submitted_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    clean_subject = _sanitize_subject_part(subject, 120)
+    requester_display = f"{requester_name.strip()} ({requester_email})" if requester_name and requester_name.strip() else requester_email
+    support_url = build_frontend_url("/workspace/dashboard")
+
+    details: List[Tuple[str, str]] = [
+        ("Reference", reference_code),
+        ("Support Type", type_label),
+        ("Organization", organization_name),
+        ("Requester", requester_display),
+        ("Category", cat_label),
+        ("Subject", subject),
+        ("Submitted At", ts_str),
+        ("Message", message),
+    ]
+    intro = f"A new {type_label} request ({reference_code}) was submitted by {requester_display} from {organization_name}."
+
+    return RenderedEmail(
+        subject=f"[{type_label}] [{reference_code}] {clean_subject}"[:200],
+        html_content=_render_layout(
+            preheader=intro,
+            heading=f"{type_label} Request",
+            greeting_name="Support Team",
+            intro_paragraphs=[intro],
+            action_label="Open Live Workspace" if support_url else None,
+            action_url=support_url,
+            details=details,
+            badge_text=type_label,
+            badge_tone="primary" if support_type == "technical" else "neutral",
+            footer_note="Routed via Live Workspace Help & Support.",
+        ),
+        text_content=_render_text(
+            heading=f"{type_label} Request",
+            greeting_name="Support Team",
+            paragraphs=[intro],
+            action_label="Open Live Workspace" if support_url else None,
+            action_url=support_url,
+            details=details,
+            footer_note="Routed via Live Workspace Help & Support.",
+        ),
+    )
+
+
+def render_support_request_confirmation_email(
+    *,
+    reference_code: str,
+    support_type: str,
+    requester_name: Optional[str],
+    organization_name: str,
+    category: str,
+    subject: str,
+    submitted_at: datetime,
+) -> RenderedEmail:
+    type_label = "Organization Support" if support_type == "organization" else "Technical Support"
+    cat_label = category.replace("_", " ").title()
+    ts_str = submitted_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    clean_subject = _sanitize_subject_part(subject, 120)
+    support_url = build_frontend_url("/workspace/dashboard")
+
+    intro_lines = [
+        f"Your {type_label} request for {organization_name} has been recorded with reference {reference_code}.",
+        "This email confirms your submission was logged in Live Workspace.",
+    ]
+    details: List[Tuple[str, str]] = [
+        ("Reference", reference_code),
+        ("Support Type", type_label),
+        ("Organization", organization_name),
+        ("Category", cat_label),
+        ("Subject", subject),
+        ("Submitted At", ts_str),
+    ]
+
+    return RenderedEmail(
+        subject=f"[Live Workspace] Support Request Recorded ({reference_code}): {clean_subject}"[:200],
+        html_content=_render_layout(
+            preheader=intro_lines[0],
+            heading="Support Request Recorded",
+            greeting_name=requester_name,
+            intro_paragraphs=intro_lines,
+            action_label="Return to Live Workspace" if support_url else None,
+            action_url=support_url,
+            details=details,
+            badge_text=reference_code,
+            badge_tone="primary",
+            footer_note="Please keep this reference number for follow-up.",
+        ),
+        text_content=_render_text(
+            heading="Support Request Recorded",
+            greeting_name=requester_name,
+            paragraphs=intro_lines,
+            action_label="Return to Live Workspace" if support_url else None,
+            action_url=support_url,
+            details=details,
+            footer_note="Please keep this reference number for follow-up.",
+        ),
+    )

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   MailCheck,
@@ -30,8 +30,18 @@ export const AcceptInvitationPage = () => {
   const [token, setToken] = useState(queryToken);
   const [submitting, setSubmitting] = useState(false);
   const [acceptedResult, setAcceptedResult] = useState(null);
+  const [postAcceptDestination, setPostAcceptDestination] = useState('/workspace/dashboard');
   const [errorMessage, setErrorMessage] = useState('');
   const [autoAttempted, setAutoAttempted] = useState(false);
+  const redirectTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
 
   const acceptPath = queryToken
     ? `/auth/accept-invitation?token=${encodeURIComponent(queryToken)}`
@@ -49,14 +59,38 @@ export const AcceptInvitationPage = () => {
       setErrorMessage('');
       try {
         const res = await membersService.acceptInvitation(cleanToken);
-        const updatedUser = await refreshUser({ force: true });
+        const updatedUser = await refreshUser({ force: true, silent: true }).catch(() => null);
+        const syncedUser =
+          updatedUser ||
+          (user
+            ? {
+                ...user,
+                organization_id: res?.organization_id || user.organization_id,
+                organization_required: false,
+                role: res?.role || user.role,
+                email_verified: res?.email_verified ?? user.email_verified,
+              }
+            : null);
+        if (syncedUser) {
+          authService.setCurrentUserCache(syncedUser);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('auth-user-updated', { detail: syncedUser }));
+          }
+        }
+        const dest =
+          syncedUser?.onboarding_completed === false
+            ? '/onboarding/profile'
+            : '/workspace/dashboard';
+        setPostAcceptDestination(dest);
         setAcceptedResult(res);
-        toast.success('Invitation accepted. Workspace membership is now active.');
-        setTimeout(() => {
-          const dest =
-            updatedUser?.onboarding_completed === false
-              ? '/onboarding/profile'
-              : '/workspace/dashboard';
+        const successMsg = res?.email_verified_by_invitation
+          ? 'Invitation accepted. Workspace membership is now active and your email address is verified.'
+          : 'Invitation accepted. Workspace membership is now active.';
+        toast.success(successMsg);
+        if (redirectTimerRef.current) {
+          clearTimeout(redirectTimerRef.current);
+        }
+        redirectTimerRef.current = setTimeout(() => {
           navigate(dest, { replace: true });
         }, 1200);
       } catch (err) {
@@ -67,7 +101,7 @@ export const AcceptInvitationPage = () => {
         setSubmitting(false);
       }
     },
-    [token, refreshUser, toast, navigate]
+    [token, refreshUser, user, toast, navigate]
   );
 
   useEffect(() => {
@@ -112,13 +146,17 @@ export const AcceptInvitationPage = () => {
             <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" />
             <div className="font-body-sm text-body-sm">
               <span className="font-semibold block">Invitation Accepted</span>
-              <span>{acceptedResult.message || 'Your workspace membership is now active.'}</span>
+              <span>
+                {acceptedResult.email_verified_by_invitation
+                  ? 'Your workspace membership is now active and your email address has been verified.'
+                  : acceptedResult.message || 'Your workspace membership is now active.'}
+              </span>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={() => navigate('/workspace/dashboard', { replace: true })}
+            onClick={() => navigate(postAcceptDestination, { replace: true })}
             className="w-full py-2.5 px-4 rounded-lg bg-btn-primary hover:bg-primary-hover text-white font-label-lg text-label-lg transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             <span>Enter Workspace</span>

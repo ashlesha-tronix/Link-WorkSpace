@@ -1018,6 +1018,8 @@ async def invite_member(
         expires_at=expires_at,
         project_id=validated_project_id,
         note=clean_note,
+        delivery_channel="pending_email" if can_send_email else "manual_link",
+        verifies_email_on_accept=False,
         created_at=now,
     )
     db.add(invitation)
@@ -1081,6 +1083,9 @@ async def invite_member(
             event_tag="org_invitation",
         )
         if send_res.accepted:
+            invitation.delivery_channel = "email" if not manual_links_enabled else "email_and_manual_link"
+            invitation.verifies_email_on_accept = not manual_links_enabled
+            await db.commit()
             resp: Dict[str, Any] = {
                 "success": True,
                 "delivery_mode": "email",
@@ -1096,6 +1101,10 @@ async def invite_member(
                 resp["manual_invite_token"] = raw_token
                 resp["manual_invite_link"] = f"/auth/accept-invitation?token={raw_token}"
             return resp
+
+        invitation.delivery_channel = "manual_link_fallback" if manual_links_enabled else "delivery_failed"
+        invitation.verifies_email_on_accept = False
+        await db.commit()
 
         if manual_links_enabled:
             return {
@@ -1148,7 +1157,8 @@ async def accept_invitation(
 ):
     """
     Single-use acceptance of a hashed organization invitation by the authenticated matching recipient.
-    Does not auto-verify email addresses and does not reactivate revoked memberships.
+    Verifies the recipient's email atomically only when the redeemed token was delivered exclusively via email
+    (never via manual links), and never reactivates revoked memberships.
     """
     raw_token = (payload.token or "").strip()
     if not raw_token:
@@ -1290,23 +1300,40 @@ async def accept_invitation(
                     )
                 )
 
+    email_ownership_proven = bool(
+        getattr(inv, "verifies_email_on_accept", False)
+        and (getattr(inv, "delivery_channel", None) or "").strip().lower() == "email"
+    )
+    verified_by_invitation = False
+    if email_ownership_proven and not current_user.email_verified:
+        current_user.email_verified = True
+        current_user.verification_token_hash = None
+        current_user.verification_token_expires_at = None
+        verified_by_invitation = True
+
+    audit_detail = f"Accepted invitation {inv.id} with role '{canonical_role}'"
+    if verified_by_invitation:
+        audit_detail = f"{audit_detail} (email verified via email invitation)"
+
     db.add(
         AuditLog(
             id=f"aud_{uuid.uuid4().hex[:8]}",
             organization_id=inv.organization_id,
             actor_id=current_user.id,
             action="invitation_accepted",
-            details=f"Accepted invitation {inv.id} with role '{canonical_role}'",
+            details=audit_detail,
             created_at=now,
         )
     )
     await db.commit()
+    await db.refresh(current_user)
 
     return {
         "success": True,
         "organization_id": inv.organization_id,
         "role": canonical_role,
         "email_verified": bool(current_user.email_verified),
+        "email_verified_by_invitation": verified_by_invitation,
         "message": "Invitation accepted. Workspace membership is now active.",
     }
 
@@ -1423,6 +1450,8 @@ async def resend_org_invitation(
     inv.token = None
     inv.token_hash = hash_token_sha256(raw_token)
     inv.expires_at = now + timedelta(days=7)
+    inv.verifies_email_on_accept = False
+    inv.delivery_channel = "pending_email" if (brevo_cfg.valid and frontend_base) else "manual_link"
     db.add(
         AuditLog(
             id=f"aud_{uuid.uuid4().hex[:8]}",
@@ -1465,6 +1494,9 @@ async def resend_org_invitation(
             event_tag="org_invitation_resend",
         )
         if not send_res.accepted:
+            inv.verifies_email_on_accept = False
+            inv.delivery_channel = "delivery_failed"
+            await db.commit()
             http_status = (
                 status.HTTP_429_TOO_MANY_REQUESTS
                 if send_res.error_code == "email_rate_limited"
@@ -1478,6 +1510,9 @@ async def resend_org_invitation(
                     "invitation_id": inv.id,
                 },
             )
+        inv.delivery_channel = "email" if not manual_links_enabled else "email_and_manual_link"
+        inv.verifies_email_on_accept = not manual_links_enabled
+        await db.commit()
         resp: Dict[str, Any] = {
             "success": True,
             "delivery_mode": "email",

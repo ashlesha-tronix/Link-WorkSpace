@@ -25,6 +25,7 @@ class Organization(Base):
     industry_other: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
     size_range: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     plan: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, default=None)
+    support_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, default=None)
     created_by: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=True)
@@ -679,6 +680,13 @@ class UserInvitation(Base):
         String(36), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True
     )
     note: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    delivery_channel: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    verifies_email_on_accept: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
     organization: Mapped["Organization"] = relationship("Organization")
@@ -766,15 +774,32 @@ class RCAVersion(Base):
 
 class SupportRequest(Base):
     __tablename__ = "support_requests"
+    __table_args__ = (
+        UniqueConstraint("user_id", "client_request_key", name="uq_support_requests_user_client_key"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    reference_code: Mapped[Optional[str]] = mapped_column(String(32), unique=True, index=True, nullable=True)
+    support_type: Mapped[str] = mapped_column(String(32), default="technical", server_default="technical", nullable=False)
     user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     organization_id: Mapped[str] = mapped_column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     subject: Mapped[str] = mapped_column(String(200), nullable=False)
     category: Mapped[str] = mapped_column(String(50), nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(50), default="open", server_default="open")
+    recipient_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    recipient_delivery_state: Mapped[str] = mapped_column(String(32), default="queued", server_default="queued", nullable=False)
+    recipient_message_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    recipient_delivery_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    recipient_last_error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    requester_delivery_state: Mapped[str] = mapped_column(String(32), default="queued", server_default="queued", nullable=False)
+    requester_message_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    requester_delivery_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    requester_last_error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    next_retry_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    client_request_key: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, server_default=text("now()"))
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=True)
 
     user: Mapped["User"] = relationship("User")
     organization: Mapped["Organization"] = relationship("Organization")

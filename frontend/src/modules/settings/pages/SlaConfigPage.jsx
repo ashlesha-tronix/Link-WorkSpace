@@ -202,6 +202,7 @@ const toWorkspaceFormState = (data) => ({
   size_range: data?.size_range || '',
   timezone: data?.timezone || 'UTC',
   working_schedule: data?.working_schedule || '24x7 Continuous Tier-1 Operations',
+  support_email: data?.support_email || '',
 });
 
 export const SlaConfigPage = ({ initialTab = 'sla' }) => {
@@ -222,6 +223,7 @@ export const SlaConfigPage = ({ initialTab = 'sla' }) => {
 
   const userRole = (currentUser?.role || '').toLowerCase();
   const canEdit = userRole === 'owner' || userRole === 'admin';
+  const canEditSupportEmail = userRole === 'owner';
 
   // Workspace Settings state
   const [workspaceSettings, setWorkspaceSettings] = useState(null);
@@ -539,6 +541,7 @@ export const SlaConfigPage = ({ initialTab = 'sla' }) => {
         size_range: workspaceForm.size_range || '',
         timezone: workspaceForm.timezone,
         working_schedule: workspaceForm.working_schedule,
+        ...(canEditSupportEmail ? { support_email: (workspaceForm.support_email || '').trim() } : {}),
       };
       const updated = await settingsService.updateWorkspaceSettings(payload);
       setWorkspaceSettings(updated);
@@ -1013,6 +1016,7 @@ export const SlaConfigPage = ({ initialTab = 'sla' }) => {
           onFormChange={handleWorkspaceFormChange}
           isDirty={isWorkspaceDirty}
           canEdit={canEdit}
+          canEditSupportEmail={canEditSupportEmail}
           loading={workspaceLoading}
           loadError={workspaceLoadError}
           saving={workspaceSaving}

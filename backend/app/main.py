@@ -13,6 +13,7 @@ from backend.app.core.config import settings
 from backend.app.routes import api_router
 from backend.app.database import engine, get_db
 from backend.app.services.sla_scheduler import sla_scheduler
+from backend.app.services.support_service import support_retry_scheduler
 from backend.app.services.email_service import email_service, validate_brevo_config
 from backend.app.services.google_oauth import validate_google_oauth_config
 from backend.app.services.storage_service import StorageError, storage_service, validate_storage_configuration
@@ -32,6 +33,8 @@ async def lifespan(app: FastAPI):
     sla_scheduler.configure_from_settings()
     if settings.SLA_BACKGROUND_MONITOR_ENABLED and not settings.is_testing:
         sla_scheduler.start()
+    if not settings.is_testing:
+        support_retry_scheduler.start()
     if settings.is_production:
         if not settings.resolve_frontend_base_url():
             logger.warning("Production startup notice: FRONTEND_BASE_URL could not be resolved from config.")
@@ -47,6 +50,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        await support_retry_scheduler.stop()
         await sla_scheduler.stop()
         await email_service.close()
         storage_service.set_s3_client(None)

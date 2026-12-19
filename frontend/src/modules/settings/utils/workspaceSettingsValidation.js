@@ -1,3 +1,5 @@
+import { validateEmail } from '../../../utils/emailValidation';
+
 export const WORKSPACE_INDUSTRY_OPTIONS = [
   { value: 'technology', label: 'Technology & Software' },
   { value: 'finance', label: 'Finance & Banking' },
@@ -136,6 +138,14 @@ export function validateWorkspaceSettingsForm(form) {
   const schedule = typeof form?.working_schedule === 'string' ? form.working_schedule.trim() : '';
   if (!schedule) {
     errors.working_schedule = 'Default working schedule is required.';
+  }
+
+  const rawSupportEmail = typeof form?.support_email === 'string' ? form.support_email.trim() : '';
+  if (rawSupportEmail) {
+    const emailCheck = validateEmail(rawSupportEmail);
+    if (!emailCheck.valid) {
+      errors.support_email = emailCheck.error || 'Please enter a valid organization support email address.';
+    }
   }
 
   return {

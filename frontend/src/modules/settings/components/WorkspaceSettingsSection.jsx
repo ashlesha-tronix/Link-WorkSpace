@@ -6,6 +6,8 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  LifeBuoy,
+  Mail,
   RefreshCw,
   Save,
   ShieldAlert,
@@ -65,6 +67,7 @@ export const WorkspaceSettingsSection = ({
   onFormChange,
   isDirty,
   canEdit,
+  canEditSupportEmail = false,
   loading,
   loadError,
   saving,
@@ -135,6 +138,7 @@ export const WorkspaceSettingsSection = ({
       industry_other: true,
       timezone: true,
       working_schedule: true,
+      support_email: true,
     });
     if (!canEdit || !validation.isValid) return;
     onSave();
@@ -641,6 +645,76 @@ export const WorkspaceSettingsSection = ({
                   Timezone and working schedule defaults alter contractual SLA countdown timers, ticket audit stamps, MTTR calculations, and escalation schedules across all members in this organization.
                 </p>
               </div>
+            </div>
+          </div>
+
+          {/* CARD 3: Organization Support */}
+          <div
+            id="organization-support-card"
+            className="bg-[#F9F9FB] dark:bg-[#141529] rounded-xl p-5 lg:p-6 border border-[#E5E5EF] dark:border-[#2e2f41] flex flex-col space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <LifeBuoy className="w-5 h-5 text-[#6040F0]" />
+                <h3 className="text-base font-bold text-[#141529] dark:text-white">
+                  Organization Support
+                </h3>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#eeecff] dark:bg-[#2e2f41] text-[#6040F0] dark:text-[#cabeff] text-[11px] font-bold self-start sm:self-auto">
+                Owner Only
+              </span>
+            </div>
+
+            <div className="bg-white dark:bg-[#1a1b32] rounded-xl p-4 border border-[#E5E5EF] dark:border-[#2e2f41] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="workspace-support-email"
+                  className="text-xs font-bold text-[#141529] dark:text-white"
+                >
+                  Organization Support Email
+                </label>
+                {canEditSupportEmail && !saving && Boolean((form.support_email || '').trim()) && (
+                  <button
+                    type="button"
+                    onClick={() => handleFieldChange('support_email', '')}
+                    className="text-xs font-semibold text-[#F55354] hover:underline cursor-pointer"
+                  >
+                    Remove Email
+                  </button>
+                )}
+              </div>
+
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[#9C9CA9] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="workspace-support-email"
+                  type="email"
+                  disabled={!canEditSupportEmail || saving}
+                  value={form.support_email || ''}
+                  onChange={(e) => handleFieldChange('support_email', e.target.value)}
+                  onBlur={() => setTouched((prev) => ({ ...prev, support_email: true }))}
+                  placeholder="e.g. support@yourcompany.com"
+                  className={`w-full h-10 pl-9 pr-3.5 bg-[#F9F9FB] dark:bg-[#141529] rounded-lg text-sm font-medium text-[#141529] dark:text-white border ${
+                    touched.support_email && validation.errors.support_email
+                      ? 'border-[#F55354] focus:ring-[#F55354]'
+                      : 'border-[#E5E5EF] dark:border-[#2e2f41] focus:ring-[#6040F0]'
+                  } focus:outline-none focus:ring-2 disabled:opacity-60`}
+                />
+              </div>
+
+              {touched.support_email && validation.errors.support_email && (
+                <span className="text-xs text-[#F55354] font-medium block">
+                  {validation.errors.support_email}
+                </span>
+              )}
+
+              <p className="text-xs text-[#5C5C70] dark:text-[#a0a0b8] leading-relaxed">
+                {!canEditSupportEmail
+                  ? 'Only the organization owner can add, edit, or remove the organization support email.'
+                  : !(form.support_email || '').trim()
+                  ? 'No organization support email configured. Members who select Organization Support in Help & Support will be asked to contact their workspace administrator.'
+                  : 'Organization Support requests from workspace members (permissions, project access, membership, role changes) route exclusively to this email.'}
+              </p>
             </div>
           </div>
 

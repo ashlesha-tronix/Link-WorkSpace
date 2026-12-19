@@ -27,7 +27,12 @@ from backend.app.database import get_db
 from backend.app.dependencies import get_current_active_user, oauth2_scheme, require_roles
 from backend.app.models import AuditLog, Membership, Organization, Project, ProjectMember, User, WorkspaceSetting
 from backend.app.services.auth_sessions import is_auth_session_active
-from backend.app.services.membership_auth import resolve_user_membership_context
+from backend.app.services.membership_auth import (
+    get_user_org_role_sync,
+    normalize_org_role,
+    resolve_user_membership_context,
+)
+from backend.app.utils.email_validation import validate_and_normalize_email
 from backend.app.services.rbac_metadata import build_rbac_metadata_payload
 from backend.app.services.sla import parse_and_validate_sla_thresholds
 from backend.app.services.storage_service import (
@@ -65,6 +70,7 @@ class WorkspaceSettingsUpdate(BaseModel):
     timezone: Optional[str] = None
     holidays_observed: Optional[int] = None
     pause_on_hold: Optional[bool] = None
+    support_email: Optional[str] = None
 
 
 def _require_org_id(current_user: User) -> str:
@@ -149,6 +155,7 @@ def _serialize_workspace_settings(
         "timezone": setting.timezone,
         "holidays_observed": setting.holidays_observed,
         "pause_on_hold": setting.pause_on_hold,
+        "support_email": getattr(org, "support_email", None),
         "created_at": org.created_at.isoformat() if org.created_at else None,
         "updated_at": updated.isoformat() if updated else None,
     }
@@ -286,6 +293,30 @@ async def update_workspace_settings(
             changed_fields.append("size_range")
 
     setting = await _get_or_create_setting(org_id, db)
+
+    if "support_email" in payload.model_fields_set:
+        caller_org_role = normalize_org_role(get_user_org_role_sync(current_user, org_id))
+        if caller_org_role != "owner":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the organization owner can configure the organization support email.",
+            )
+        raw_support_email = (payload.support_email or "").strip()
+        if not raw_support_email:
+            if org.support_email is not None:
+                org.support_email = None
+                changed_fields.append("support_email")
+        else:
+            try:
+                normalized_support_email = validate_and_normalize_email(raw_support_email)
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Organization support email must be a valid email address.",
+                )
+            if normalized_support_email != org.support_email:
+                org.support_email = normalized_support_email
+                changed_fields.append("support_email")
 
     if payload.working_schedule is not None:
         clean_schedule = payload.working_schedule.strip()

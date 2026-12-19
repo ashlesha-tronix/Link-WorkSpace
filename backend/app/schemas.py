@@ -1864,10 +1864,45 @@ class AuditLogExportRequest(BaseSchema):
 
 
 # --- Support Request Schemas ---
+TECHNICAL_SUPPORT_CATEGORIES = {
+    "bug",
+    "crash",
+    "login",
+    "performance",
+    "broken_functionality",
+    "feature_request",
+    "incident",
+    "api",
+    "security",
+    "general",
+    "billing",
+}
+ORGANIZATION_SUPPORT_CATEGORIES = {
+    "permissions",
+    "project_access",
+    "membership",
+    "role_change",
+    "internal_assistance",
+    "billing",
+    "general",
+}
+
+
 class SupportRequestCreate(BaseSchema):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    support_type: Literal["technical", "organization"] = Field(
+        default="technical",
+        description="Support desk routing type: technical or organization",
+    )
     subject: str = Field(..., min_length=1, max_length=200, description="Summary of the support issue or problem")
     category: str = Field(..., min_length=1, max_length=50, description="Support category or domain")
     message: str = Field(..., min_length=1, max_length=5000, description="Detailed problem description or steps to reproduce")
+    client_request_key: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="Optional client idempotency key to prevent duplicate request creation on retry",
+    )
 
     @field_validator("subject", "category", "message")
     @classmethod
@@ -1877,15 +1912,50 @@ class SupportRequestCreate(BaseSchema):
             raise ValueError("Field cannot be empty or contain only whitespace")
         return stripped
 
+    @field_validator("client_request_key")
+    @classmethod
+    def normalize_client_key(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        return cleaned if cleaned else None
+
+    @model_validator(mode="after")
+    def validate_category_for_support_type(self) -> "SupportRequestCreate":
+        cat_clean = self.category.strip().lower()
+        allowed = (
+            ORGANIZATION_SUPPORT_CATEGORIES
+            if self.support_type == "organization"
+            else TECHNICAL_SUPPORT_CATEGORIES
+        )
+        if cat_clean not in allowed:
+            raise ValueError(f"Unsupported category '{self.category}' for {self.support_type} support")
+        self.category = cat_clean
+        return self
+
+
+class SupportConfigResponse(BaseSchema):
+    technical_support_available: bool
+    organization_support_available: bool
+    brevo_configured: bool
+    organization_name: Optional[str] = None
+
 
 class SupportRequestResponse(BaseSchema):
     id: str
+    reference_code: Optional[str] = None
+    support_type: str = "technical"
     user_id: str
     organization_id: str
     subject: str
     category: str
     message: str
     status: str
+    recipient_delivery_state: str = "queued"
+    requester_delivery_state: str = "queued"
+    recipient_last_error: Optional[str] = None
+    requester_last_error: Optional[str] = None
     created_at: datetime
+    updated_at: Optional[datetime] = None
 
 

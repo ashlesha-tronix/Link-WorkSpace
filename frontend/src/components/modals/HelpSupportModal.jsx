@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   LifeBuoy,
   Keyboard,
@@ -8,24 +8,86 @@ import {
   Send,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   ExternalLink,
+  Wrench,
+  Building2,
 } from 'lucide-react';
 import Modal from '../../modules/design-system/components/Modal';
 import { supportService } from '../../services/api';
 import pkg from '../../../package.json';
 
+const SUPPORT_TYPES = [
+  {
+    id: 'technical',
+    label: 'Technical Support',
+    description: 'Application bugs, crashes, login issues, performance issues, broken functionality, and feature requests.',
+    icon: Wrench,
+  },
+  {
+    id: 'organization',
+    label: 'Organization Support',
+    description: 'Workspace permissions, project access, membership, role changes, and internal organizational assistance.',
+    icon: Building2,
+  },
+];
+
+const CATEGORIES_BY_TYPE = {
+  technical: [
+    { value: 'bug', label: 'Bug Report' },
+    { value: 'crash', label: 'Application Crash' },
+    { value: 'login', label: 'Login & Authentication' },
+    { value: 'performance', label: 'Performance Issue' },
+    { value: 'broken_functionality', label: 'Broken Functionality' },
+    { value: 'feature_request', label: 'Feature Request' },
+    { value: 'api', label: 'API & Integrations' },
+    { value: 'security', label: 'Security & Disclosure' },
+  ],
+  organization: [
+    { value: 'permissions', label: 'Workspace Permissions' },
+    { value: 'project_access', label: 'Project Access' },
+    { value: 'membership', label: 'Membership & Invitations' },
+    { value: 'role_change', label: 'Role Changes' },
+    { value: 'internal_assistance', label: 'Internal Organizational Assistance' },
+    { value: 'billing', label: 'Billing & Licenses' },
+  ],
+};
+
+function describeDeliveryState(state, roleLabel) {
+  switch (state) {
+    case 'confirmed_delivered':
+      return `${roleLabel}: Delivery confirmed.`;
+    case 'provider_accepted':
+      return `${roleLabel}: Email accepted by delivery provider (queued for dispatch; inbox receipt is not guaranteed).`;
+    case 'failed':
+    case 'queued':
+      return `${roleLabel}: Email delivery could not be confirmed and is queued for automatic retry.`;
+    case 'unavailable':
+      return `${roleLabel}: Outbound email delivery is currently unavailable.`;
+    case 'skipped_unverified':
+      return `${roleLabel}: Skipped because your account email address is not verified.`;
+    case 'cancelled':
+      return `${roleLabel}: Delivery cancelled because the support destination changed or was removed before dispatch.`;
+    default:
+      return `${roleLabel}: Status recorded (${state || 'unknown'}).`;
+  }
+}
+
+function extractSupportErrorMessage(err) {
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (detail && typeof detail === 'object' && typeof detail.message === 'string') return detail.message;
+  if (Array.isArray(detail) && detail.length > 0) {
+    return detail.map((d) => d?.msg || String(d)).join(', ');
+  }
+  return err?.message || 'Failed to submit support request. Please try again.';
+}
+
 /**
  * HelpSupportModal
- * Stitch Reference: 'Live Workspace - Help & Support & Logout Modal (Prompts 79 & 80)'
- *
- * Implements ONLY the Help & Support modal with strict real-data sources:
- * - Keyboard shortcuts: opens KeyboardShortcutsModal
- * - Documentation: VITE_DOCS_URL (hidden if empty)
- * - Contact support: VITE_SUPPORT_EMAIL (hidden if empty)
- * - System status: VITE_STATUS_URL (hidden if empty)
- * - App version: read from package.json at build time
- * - Report a problem: validated form submitting to POST /api/v1/support/requests
- * - All invented metrics, search, fake articles, and demo FAQs are removed.
+ * Provides Resources & Tools alongside dual-routed Help & Support submission:
+ * - Technical Support (routed exclusively to backend SUPPORT_EMAIL)
+ * - Organization Support (routed exclusively to requester's organization support_email)
  */
 export const HelpSupportModal = ({
   isOpen,
@@ -33,13 +95,12 @@ export const HelpSupportModal = ({
   onOpenShortcuts,
   triggerRef,
 }) => {
-  // Public environment variables (no hardcoded secrets or URLs)
   const docsUrl = import.meta.env.VITE_DOCS_URL?.trim();
   const supportEmail = import.meta.env.VITE_SUPPORT_EMAIL?.trim();
   const statusUrl = import.meta.env.VITE_STATUS_URL?.trim();
   const appVersion = pkg.version || '1.0.0';
 
-  // Problem report form state - all empty by default
+  const [supportType, setSupportType] = useState('technical');
   const [subject, setSubject] = useState('');
   const [category, setCategory] = useState('');
   const [message, setMessage] = useState('');
@@ -47,14 +108,70 @@ export const HelpSupportModal = ({
   const [submitSuccess, setSubmitSuccess] = useState(null);
   const [submitError, setSubmitError] = useState(null);
 
-  // Reset form when modal closes or opens
-  const handleClose = () => {
+  const [supportConfig, setSupportConfig] = useState(null);
+  const [configLoading, setConfigLoading] = useState(false);
+
+  const submittingRef = useRef(false);
+  const idempotencyRef = useRef({ key: null, signature: '' });
+
+  const resetFormState = () => {
+    setSupportType('technical');
+    setSubject('');
+    setCategory('');
+    setMessage('');
+    setSubmitSuccess(null);
     setSubmitError(null);
-    onClose();
+    setIsSubmitting(false);
+    submittingRef.current = false;
+    idempotencyRef.current = { key: null, signature: '' };
   };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    resetFormState();
+
+    let active = true;
+    setConfigLoading(true);
+    supportService
+      .getConfig()
+      .then((cfg) => {
+        if (active) setSupportConfig(cfg || null);
+      })
+      .catch(() => {
+        if (active) setSupportConfig(null);
+      })
+      .finally(() => {
+        if (active) setConfigLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
+
+  const handleClose = () => {
+    resetFormState();
+    onClose?.();
+  };
+
+  const handleSupportTypeChange = (nextType) => {
+    if (isSubmitting || nextType === supportType) return;
+    setSupportType(nextType);
+    setCategory('');
+    setSubmitError(null);
+    setSubmitSuccess(null);
+    idempotencyRef.current = { key: null, signature: '' };
+  };
+
+  const isSelectedDeskUnavailable = Boolean(
+    supportConfig &&
+      ((supportType === 'technical' && !supportConfig.technical_support_available) ||
+        (supportType === 'organization' && !supportConfig.organization_support_available))
+  );
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submittingRef.current || isSubmitting) return;
     setSubmitError(null);
     setSubmitSuccess(null);
 
@@ -63,30 +180,58 @@ export const HelpSupportModal = ({
       return;
     }
 
+    if (supportConfig && supportType === 'organization' && !supportConfig.organization_support_available) {
+      setSubmitError(
+        supportConfig.brevo_configured === false
+          ? 'Outbound email delivery is unavailable. Please contact your workspace administrator.'
+          : 'Organization support is not configured for your workspace. Please contact your workspace administrator.'
+      );
+      return;
+    }
+
+    if (supportConfig && supportType === 'technical' && !supportConfig.technical_support_available) {
+      setSubmitError('Technical support email delivery is currently unavailable. Please try again later.');
+      return;
+    }
+
+    const basePayload = {
+      support_type: supportType,
+      subject: subject.trim(),
+      category,
+      message: message.trim(),
+    };
+    const sig = JSON.stringify(basePayload);
+    if (!idempotencyRef.current.key || idempotencyRef.current.signature !== sig) {
+      const nextKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `sup_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      idempotencyRef.current = { key: nextKey, signature: sig };
+    }
+
+    submittingRef.current = true;
     setIsSubmitting(true);
     try {
-      const response = await supportService.createRequest({
-        subject: subject.trim(),
-        category,
-        message: message.trim(),
-      });
+      const response = await supportService.createRequest(
+        { ...basePayload, client_request_key: idempotencyRef.current.key },
+        { headers: { 'X-Idempotency-Key': idempotencyRef.current.key } }
+      );
+      idempotencyRef.current = { key: null, signature: '' };
       setSubmitSuccess(response);
+      setSupportType('technical');
       setSubject('');
       setCategory('');
       setMessage('');
     } catch (err) {
-      const errorMsg =
-        err.response?.data?.detail ||
-        err.message ||
-        'Failed to submit support request. Please try again.';
-      setSubmitError(errorMsg);
+      setSubmitError(extractSupportErrorMessage(err));
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
 
-  // Determine if any external resource link is configured
   const hasExternalResources = Boolean(docsUrl || supportEmail || statusUrl);
+  const availableCategories = CATEGORIES_BY_TYPE[supportType] || CATEGORIES_BY_TYPE.technical;
 
   return (
     <Modal
@@ -117,7 +262,7 @@ export const HelpSupportModal = ({
                 : 'grid-cols-1'
             }`}
           >
-            {/* 1. Keyboard Shortcuts (Real: launches KeyboardShortcutsModal) */}
+            {/* 1. Keyboard Shortcuts */}
             <button
               type="button"
               onClick={() => {
@@ -138,12 +283,12 @@ export const HelpSupportModal = ({
                   Keyboard Shortcuts
                 </span>
                 <span className="font-body text-body-sm text-text-secondary text-xs line-clamp-1">
-                  Productivity hotkeys & cheatsheet
+                  Productivity hotkeys &amp; cheatsheet
                 </span>
               </div>
             </button>
 
-            {/* 2. Documentation Link (Real: VITE_DOCS_URL, hidden if empty) */}
+            {/* 2. Documentation Link */}
             {docsUrl && (
               <a
                 href={docsUrl}
@@ -162,13 +307,13 @@ export const HelpSupportModal = ({
                     Documentation
                   </span>
                   <span className="font-body text-body-sm text-text-secondary text-xs line-clamp-1">
-                    Runbooks, guides & API references
+                    Runbooks, guides &amp; API references
                   </span>
                 </div>
               </a>
             )}
 
-            {/* 3. Contact Support Link (Real: VITE_SUPPORT_EMAIL, hidden if empty) */}
+            {/* 3. Contact Support Link */}
             {supportEmail && (
               <a
                 href={`mailto:${supportEmail}?subject=Live%20Workspace%20Support%20Request`}
@@ -193,7 +338,7 @@ export const HelpSupportModal = ({
               </a>
             )}
 
-            {/* 4. System Status Link (Real: VITE_STATUS_URL, hidden if empty) */}
+            {/* 4. System Status Link */}
             {statusUrl && (
               <a
                 href={statusUrl}
@@ -215,7 +360,7 @@ export const HelpSupportModal = ({
                     System Status
                   </span>
                   <span className="font-body text-body-sm text-text-secondary text-xs line-clamp-1">
-                    Live platform health & services
+                    Live platform health &amp; services
                   </span>
                 </div>
               </a>
@@ -223,7 +368,7 @@ export const HelpSupportModal = ({
           </div>
         </div>
 
-        {/* Report a Problem Section (Matches Stitch Form Design) */}
+        {/* Support Submission Form */}
         <div className="bg-canvas-main/60 rounded-xl border border-border-subtle p-5">
           <div className="flex items-center gap-3 mb-4">
             <div className="w-9 h-9 rounded-lg bg-btn-primary/10 text-btn-primary flex items-center justify-center flex-shrink-0">
@@ -231,35 +376,104 @@ export const HelpSupportModal = ({
             </div>
             <div>
               <h4 className="font-headline text-headline-sm text-text-primary text-sm font-semibold tracking-tight">
-                Report a Problem
+                Submit a Support Request
               </h4>
               <p className="font-body text-body-sm text-text-secondary text-xs">
-                Submit an issue or support inquiry directly to your organization desk
+                Choose Technical Support for product issues or Organization Support for workspace administration
               </p>
             </div>
           </div>
 
-          {/* Submission Feedback Messages */}
-          {submitSuccess && (
-            <div className="mb-4 p-3.5 rounded-xl bg-status-resolved/10 border border-status-resolved/20 text-text-primary flex items-start gap-2.5 animate-in fade-in duration-200">
-              <CheckCircle2 className="w-5 h-5 text-status-resolved flex-shrink-0 mt-0.5" />
+          {/* Support Type Selector */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4" role="radiogroup" aria-label="Support Type">
+            {SUPPORT_TYPES.map((opt) => {
+              const Icon = opt.icon;
+              const selected = supportType === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  id={`support-type-${opt.id}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={isSubmitting}
+                  onClick={() => handleSupportTypeChange(opt.id)}
+                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50 ${
+                    selected
+                      ? 'bg-primary/5 border-primary shadow-xs'
+                      : 'bg-surface-card border-border-subtle hover:border-primary/40'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <Icon className={`w-4 h-4 ${selected ? 'text-primary' : 'text-text-muted'}`} />
+                    <span className="font-label text-xs font-bold text-text-primary">
+                      {opt.label}
+                    </span>
+                  </div>
+                  <p className="font-body text-[11px] text-text-secondary leading-snug">
+                    {opt.description}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Desk Availability Notice */}
+          {!configLoading && isSelectedDeskUnavailable && (
+            <div
+              role="status"
+              className="mb-4 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-text-primary flex items-start gap-2.5"
+            >
+              <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
               <div className="text-xs">
-                <span className="font-label font-semibold text-status-resolved block">
-                  Support Request Submitted
+                <span className="font-label font-semibold text-amber-700 dark:text-amber-400 block">
+                  {supportType === 'organization'
+                    ? 'Organization Support Not Configured'
+                    : 'Technical Support Currently Unavailable'}
                 </span>
                 <span className="font-body text-text-secondary mt-0.5 block">
-                  Your ticket has been recorded with reference ID{' '}
+                  {supportType === 'organization'
+                    ? supportConfig?.brevo_configured === false
+                      ? 'Outbound email delivery is unavailable for your workspace. Please contact your workspace administrator.'
+                      : 'No organization support email has been configured for this workspace. Please contact your workspace administrator.'
+                    : 'Technical support email delivery is not available in this environment. Please try again later.'}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Submission Feedback Messages */}
+          {submitSuccess && (
+            <div
+              role="status"
+              className="mb-4 p-3.5 rounded-xl bg-status-resolved/10 border border-status-resolved/20 text-text-primary flex items-start gap-2.5 animate-in fade-in duration-200"
+            >
+              <CheckCircle2 className="w-5 h-5 text-status-resolved flex-shrink-0 mt-0.5" />
+              <div className="text-xs space-y-1">
+                <span className="font-label font-semibold text-status-resolved block">
+                  Support Request Recorded
+                </span>
+                <span className="font-body text-text-secondary block">
+                  Reference ID:{' '}
                   <code className="font-mono font-bold text-text-primary">
-                    {submitSuccess.id?.slice(0, 8)}
+                    {submitSuccess.reference_code || submitSuccess.id?.slice(0, 8)}
                   </code>
-                  . The engineering team will review it shortly.
+                </span>
+                <span className="font-body text-text-secondary block">
+                  {describeDeliveryState(submitSuccess.recipient_delivery_state, 'Support desk')}
+                </span>
+                <span className="font-body text-text-secondary block">
+                  {describeDeliveryState(submitSuccess.requester_delivery_state, 'Your confirmation email')}
                 </span>
               </div>
             </div>
           )}
 
           {submitError && (
-            <div className="mb-4 p-3.5 rounded-xl bg-error-container/30 border border-error/20 text-text-primary flex items-start gap-2.5 animate-in fade-in duration-200">
+            <div
+              role="alert"
+              className="mb-4 p-3.5 rounded-xl bg-error-container/30 border border-error/20 text-text-primary flex items-start gap-2.5 animate-in fade-in duration-200"
+            >
               <AlertCircle className="w-5 h-5 text-error flex-shrink-0 mt-0.5" />
               <div className="text-xs">
                 <span className="font-label font-semibold text-error block">
@@ -287,9 +501,13 @@ export const HelpSupportModal = ({
                   type="text"
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
-                  placeholder="e.g. Ingress webhook latency discrepancy"
+                  placeholder={
+                    supportType === 'organization'
+                      ? 'e.g. Requesting project access for Q4 audit'
+                      : 'e.g. Ticket detail screen throws error on load'
+                  }
                   maxLength={200}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isSelectedDeskUnavailable}
                   required
                   className="w-full h-9 px-3 rounded-lg bg-surface-card border border-border-subtle text-text-primary placeholder:text-text-muted font-body text-body-sm text-xs shadow-xs focus:outline-none focus:ring-2 focus:ring-primary-light disabled:opacity-50"
                 />
@@ -307,19 +525,18 @@ export const HelpSupportModal = ({
                   id="support-category"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isSelectedDeskUnavailable}
                   required
                   className="w-full h-9 px-3 rounded-lg bg-surface-card border border-border-subtle text-text-primary font-body text-body-sm text-xs shadow-xs focus:outline-none focus:ring-2 focus:ring-primary-light disabled:opacity-50"
                 >
                   <option value="" disabled>
                     Select category...
                   </option>
-                  <option value="incident">Incident Triage</option>
-                  <option value="billing">Billing & Licenses</option>
-                  <option value="api">API & Integrations</option>
-                  <option value="bug">Bug Report</option>
-                  <option value="security">Security & Disclosure</option>
-                  <option value="general">General Support</option>
+                  {availableCategories.map((cat) => (
+                    <option key={cat.value} value={cat.value}>
+                      {cat.label}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -331,7 +548,7 @@ export const HelpSupportModal = ({
                   htmlFor="support-message"
                   className="font-label text-label-md text-text-primary text-xs font-medium"
                 >
-                  Description & Steps <span className="text-error">*</span>
+                  Description &amp; Details <span className="text-error">*</span>
                 </label>
                 <span className="font-label text-label-sm text-text-muted text-[11px]">
                   {message.length} / 5000
@@ -341,10 +558,10 @@ export const HelpSupportModal = ({
                 id="support-message"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="Describe the steps to reproduce, expected vs observed results, and any relevant details..."
+                placeholder="Describe your request, steps to reproduce, or assistance needed..."
                 rows={3}
                 maxLength={5000}
-                disabled={isSubmitting}
+                disabled={isSubmitting || isSelectedDeskUnavailable}
                 required
                 className="w-full p-3 rounded-lg bg-surface-card border border-border-subtle text-text-primary placeholder:text-text-muted font-body text-body-sm text-xs shadow-xs focus:outline-none focus:ring-2 focus:ring-primary-light disabled:opacity-50 resize-y"
               />
@@ -362,7 +579,7 @@ export const HelpSupportModal = ({
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isSelectedDeskUnavailable}
                 className="px-5 py-2 rounded-lg bg-btn-primary hover:bg-primary-hover active:bg-primary text-on-primary font-label text-label-md text-xs flex items-center gap-2 shadow-xs transition-colors cursor-pointer disabled:opacity-50"
               >
                 <Send className="w-3.5 h-3.5" />
